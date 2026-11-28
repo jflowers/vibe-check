@@ -21,7 +21,7 @@ jobs:
   # Dewey learnings PRs and gh-hud toolkit rollouts skip the gate (jflowers/ship's
   # pr-scope.yml): they change no Go code.
   scope:
-    uses: jflowers/ship/.github/workflows/pr-scope.yml@3b0ce8bf47183be402df9eaec16644c213eee5f7 # main, after v0.11.0
+    uses: jflowers/ship/.github/workflows/pr-scope.yml@3b0ce8bf47183be402df9eaec16644c213eee5f7 # v0.12.0
     permissions:
       contents: read
 
