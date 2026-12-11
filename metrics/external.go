@@ -346,10 +346,12 @@ func (p *process) shutdown(gracePeriod time.Duration) {
 	}
 	_ = p.stdin.Close()
 
-	// Wait for graceful exit with a timeout.
-	done := make(chan error, 1)
+	// Wait for graceful exit with a timeout. Wait's error is discarded:
+	// shutdown is best-effort, and a killed process always reports one.
+	done := make(chan struct{})
 	go func() {
-		done <- p.cmd.Wait()
+		_ = p.cmd.Wait()
+		close(done)
 	}()
 
 	select {
