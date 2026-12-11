@@ -161,6 +161,21 @@ func anyPackageTypeChecked(pkgs []*packages.Package) bool {
 	return false
 }
 
+// firstLoadError formats the first package error in pkgs as a clause for the
+// total-load-failure error, such as " (first error: package foo: could not
+// import fmt ...)", or returns "" when no package reported one. The
+// per-package errors are otherwise only warnings, which a total load failure
+// never emits, so without it the cause (a missing dependency, or a toolchain
+// newer than the bundled export-data importer) is hidden.
+func firstLoadError(pkgs []*packages.Package, modulePath string) string {
+	for _, pkg := range pkgs {
+		if len(pkg.Errors) > 0 {
+			return fmt.Sprintf(" (first error: package %s: %s)", relativeModulePath(pkg.PkgPath, modulePath), pkg.Errors[0].Msg)
+		}
+	}
+	return ""
+}
+
 // countCe counts the efferent coupling for a package: the number of distinct
 // imports including standard library, third-party, and module-internal packages.
 // Per Robert C. Martin's definition, Ce counts all outgoing dependencies

@@ -52,6 +52,19 @@ jobs:
       - name: Coverage ratchet
         run: go run ./cmd/coverage-ratchet --profile coverage.out --floors coverage-floors.json
 
+      # The suite above runs on go.mod's Go, which skips the Go 1.27 regression
+      # test: loading a go 1.27 module needs a Go 1.27 toolchain, whose export
+      # data (version 5) an old golang.org/x/tools cannot read. Run it there,
+      # and fail if it skipped.
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.27.x'
+
+      - name: Test loading a Go 1.27 module
+        run: |
+          go test -count=1 -run '^TestAdapter_Go127Module$' -v ./internal/goadapter | tee go127.out
+          grep -q -- '--- PASS: TestAdapter_Go127Module' go127.out
+
   lint:
     needs: scope
     if: needs.scope.outputs.code == 'true'

@@ -435,6 +435,11 @@ func TestAdapter_TotalLoadFailure(t *testing.T) {
 	if !errors.Is(err, errTotalLoadFailure) {
 		t.Errorf("expected error wrapping errTotalLoadFailure, got: %v", err)
 	}
+	// The error MUST name an underlying package error, since a total load
+	// failure emits no per-package warnings that would.
+	if !strings.Contains(err.Error(), "(first error: package broken") {
+		t.Errorf("expected the first package error in the message, got: %v", err)
+	}
 	// A total load failure MUST NOT yield a graph of all-zeroed modules.
 	if graph != nil {
 		t.Errorf("expected nil graph on total load failure, got %d modules", len(graph.Modules))

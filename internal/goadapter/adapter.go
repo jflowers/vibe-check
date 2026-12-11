@@ -111,7 +111,7 @@ func (a *Adapter) Analyze(ctx context.Context, projectPath string) (*metrics.Mod
 	// package type-checks) is handled below by emitting zeroed ModuleResults
 	// plus warnings for the individual errored packages.
 	if !anyPackageTypeChecked(pkgs) {
-		return nil, fmt.Errorf("analyze: %w: none of the %d package(s) in %s could be type-checked — run 'go build ./...' to see the underlying errors, then ensure all dependencies are available (e.g. run 'go mod download')", errTotalLoadFailure, len(pkgs), projectPath)
+		return nil, fmt.Errorf("analyze: %w: none of the %d package(s) in %s could be type-checked%s — run 'go build ./...' to see the underlying errors, then ensure all dependencies are available (e.g. run 'go mod download')", errTotalLoadFailure, len(pkgs), projectPath, firstLoadError(pkgs, modulePath))
 	}
 
 	// Build set of module-internal package paths for cycle detection.
