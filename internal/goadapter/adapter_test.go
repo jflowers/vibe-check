@@ -485,3 +485,116 @@ func TestAdapter_Capabilities(t *testing.T) {
 		}
 	}
 }
+
+func TestAdapter_GeneratedOnlyLCOMZero(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("skipping integration test")
+	}
+	adapter := New()
+	graph, err := adapter.Analyze(context.Background(), fixtureDir(t, "lcom"))
+	if err != nil {
+		t.Fatalf("Analyze lcom: %v", err)
+	}
+	byPath := make(map[string]metrics.ModuleResult)
+	for _, m := range graph.Modules {
+		byPath[m.Path] = m
+	}
+	// Find genonly module (path ends with /genonly)
+	var found bool
+	for path, m := range byPath {
+		if strings.HasSuffix(path, "/genonly") {
+			found = true
+			if m.LCOM != 0 {
+				t.Errorf("genonly LCOM: got %d, want 0 (all files generated)", m.LCOM)
+			}
+			if m.ExportedTypes == 0 {
+				t.Errorf("genonly ExportedTypes: got 0, want >0 (type S should still be counted)")
+			}
+			break
+		}
+	}
+	if !found {
+		t.Fatal("genonly module not found in graph")
+	}
+}
+
+func TestAdapter_MixedGenExcludesGenerated(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("skipping integration test")
+	}
+	adapter := New()
+	graph, err := adapter.Analyze(context.Background(), fixtureDir(t, "lcom"))
+	if err != nil {
+		t.Fatalf("Analyze lcom: %v", err)
+	}
+	byPath := make(map[string]metrics.ModuleResult)
+	for _, m := range graph.Modules {
+		byPath[m.Path] = m
+	}
+	var found bool
+	for path, m := range byPath {
+		if strings.HasSuffix(path, "/mixedgen") {
+			found = true
+			if m.LCOM != 1 {
+				t.Errorf("mixedgen LCOM: got %d, want 1 (only human S.A/B should count)", m.LCOM)
+			}
+			break
+		}
+	}
+	if !found {
+		t.Fatal("mixedgen module not found")
+	}
+}
+
+func TestAdapter_OtherMetricsUnaffectedByGenerated(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("skipping integration test")
+	}
+	adapter := New()
+	graph, err := adapter.Analyze(context.Background(), fixtureDir(t, "lcom"))
+	if err != nil {
+		t.Fatalf("Analyze lcom: %v", err)
+	}
+	for _, m := range graph.Modules {
+		if strings.HasSuffix(m.Path, "/geniface") {
+			if m.ExportedTypes == 0 {
+				t.Errorf("geniface ExportedTypes: got 0, want >0 (interface in generated file must be counted)")
+			}
+			if m.AbstractTypes == 0 {
+				t.Errorf("geniface AbstractTypes: got 0, want >0 (GeneratedIface is abstract)")
+			}
+			if m.LCOM != 0 {
+				t.Errorf("geniface LCOM: got %d, want 0 (generated accessors excluded)", m.LCOM)
+			}
+			if m.Abstractness == 0 {
+				t.Errorf("geniface Abstractness: got 0, want >0")
+			}
+			return
+		}
+	}
+	t.Fatal("geniface module not found")
+}
+
+func TestAdapter_GeneratedAllCompleteNoWarning(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("skipping integration test")
+	}
+	adapter := New()
+	// Use the lcom fixture which contains genonly (all generated) among others.
+	graph, err := adapter.Analyze(context.Background(), fixtureDir(t, "lcom"))
+	if err != nil {
+		t.Fatalf("Analyze lcom: %v", err)
+	}
+	if graph.Status != metrics.StatusComplete {
+		t.Errorf("Status: got %q, want %q (generated exclusion is silent)", graph.Status, metrics.StatusComplete)
+	}
+	for _, w := range graph.Warnings {
+		if strings.Contains(strings.ToLower(w.Message), "generated") {
+			t.Errorf("unexpected generated warning: %v", w)
+		}
+	}
+}

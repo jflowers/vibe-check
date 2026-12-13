@@ -22,6 +22,13 @@
 // Nodes are exported methods (functions with a receiver of an exported type).
 // Edges connect methods that access at least one common struct field.
 // Package-level functions (no receiver) are excluded from the graph.
+// Files whose leading comment contains the canonical generated header
+// ("Code generated" and "DO NOT EDIT" in order) are excluded from LCOM per
+// the generated-file-filter contract — their methods contribute zero nodes
+// and zero edges, so a generated-only package has LCOM 0 and a mixed
+// package's LCOM reflects only human-authored cohesion. The computation
+// remains deterministic and per-file: other metrics (Ca/Ce, ExportedTypes,
+// AbstractTypes, abstractness, distance, duplication) are unaffected.
 //
 // # Extensions
 //

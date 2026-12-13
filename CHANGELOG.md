@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- LCOM4 in `internal/goadapter` now excludes files whose leading comment
+  contains the canonical generated header `Code generated ... DO NOT EDIT`
+  (the `golangci-lint`/`go vet` convention). Regenerating protobuf/Connect
+  bindings no longer inflates package LCOM — `internal/api/gen/**`-like
+  packages collapse to LCOM 0 and their `diff --gate` ΔLCOM to 0, while
+  human-authored cohesion regressions still surface. Other metrics
+  (Ca/Ce, ExportedTypes/AbstractTypes, abstractness, distance) and
+  `Status`/`Warnings` are unaffected; the filter is zero-config and
+  deterministic. Spec:
+  `openspec/changes/exclude-generated-code/specs/generated-file-filter/spec.md`
+  and `openspec/changes/exclude-generated-code/specs/go-adapter/spec.md`.
+
 ### Added
 
 - Optional multi-language analysis: `vibe-check analyze` now detects the
