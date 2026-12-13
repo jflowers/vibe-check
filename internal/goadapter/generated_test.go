@@ -59,8 +59,8 @@ func TestGeneratedDeltaCollapses(t *testing.T) {
 		Modules: []metrics.ModuleResult{
 			{Module: metrics.Module{Path: "github.com/jflowers/gh-hud/internal/api/gen/ghhud/v1"}, LCOM: 0},
 			{Module: metrics.Module{Path: "github.com/jflowers/gh-hud/internal/api/gen/ghhud/v1/ghhudv1connect"}, LCOM: 0},
-			{Module: metrics.Module{Path: "github.com/jflowers/gh-hud/internal/dispatch"}, LCOM: 2}, // +1 (real)
-			{Module: metrics.Module{Path: "github.com/jflowers/gh-hud/internal/gh"}, LCOM: 3},         // +1
+			{Module: metrics.Module{Path: "github.com/jflowers/gh-hud/internal/dispatch"}, LCOM: 2},    // +1 (real)
+			{Module: metrics.Module{Path: "github.com/jflowers/gh-hud/internal/gh"}, LCOM: 3},          // +1
 			{Module: metrics.Module{Path: "github.com/jflowers/gh-hud/internal/hub/hubtest"}, LCOM: 2}, // +1
 		},
 	}
