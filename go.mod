@@ -6,7 +6,7 @@ toolchain go1.27.5
 
 require (
 	github.com/spf13/cobra v1.10.2
-	go.yaml.in/yaml/v3 v3.0.4
+	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/mod v0.44.0
 	golang.org/x/tools v0.54.0
 )
