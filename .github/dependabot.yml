@@ -5,8 +5,10 @@ updates:
     schedule:
       interval: weekly
     # No PR for a third-party release younger than a day (org-infra's
-    # release-age check); our own orgs' releases come at once and merge
-    # themselves (dependabot-automerge.yml).
+    # release-age check); our own orgs' releases come at once. Every
+    # Dependabot PR merges through bump-bot's central gate in
+    # unbound-force/dependency-ops, after its reviewer approves and the
+    # gate's cooldown passes.
     cooldown:
       default-days: 1
       exclude: ["github.com/jflowers/*", "github.com/unbound-force/*", "github.com/zero-dot-force/*"]
