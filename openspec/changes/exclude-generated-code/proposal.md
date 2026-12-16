@@ -2,7 +2,7 @@
 
 ## Why
 
-Proto-regenerating PRs structurally fail the entropy gate (ΔLCOM ≥ 2) because LCOM4 counts every generated accessor as a singleton cohesion component. In a consumer case (gh-hud, `reusable_structural_gate.yml` pinned at `v0.4.1`) 51 of 58 LCOM payload came from committed `internal/api/gen/**` bindings, making the gate unusable on proto-based Go repos with no feasible configuration.
+Proto-regenerating PRs structurally fail the entropy gate (ΔLCOM ≥ 2) because LCOM4 counts every generated accessor as a singleton cohesion component. In a downstream consumer (`reusable_structural_gate.yml` pinned at `v0.4.1`) 51 of 58 LCOM payload came from committed `internal/api/gen/**` bindings, making the gate unusable on proto-based Go repos with no feasible configuration.
 
 ## What Changes
 
@@ -26,5 +26,5 @@ BREAKING: none — existing non-generated code produces identical LCOM; repos wi
 - **Affected code**: `internal/goadapter/lcom.go` (header check + filtered collection), `internal/goadapter/lcom_test.go` + test fixtures, GoDoc in `internal/goadapter/doc.go` if needed. No change to `metrics/`, `metrics/delta.go`, `metrics/verdict.go`, `cmd/vibe-check/*`, or `reusable_structural_gate.yml`.
 - **APIs**: none.
 - **Dependencies**: none.
-- **Consumer effect**: proto-based repos (e.g., gh-hud) stop failing the gate on mechanical regeneration; non-proto repos are unaffected. Rollback is deleting the header check (one predicate).
+- **Consumer effect**: proto-based repos (e.g., a downstream consumer) stop failing the gate on mechanical regeneration; non-proto repos are unaffected. Rollback is deleting the header check (one predicate).
 - **Deferred (explicit non-goals)**: CLI/reusable-workflow exclude patterns and per-module allowance policy files. See `design.md` §Alternatives for the trade-off analysis that selected header awareness over those options.

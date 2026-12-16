@@ -50,7 +50,7 @@ The adapter MUST compute LCOM4 (Hitz & Montazeri 1995) for each package. LCOM4 M
 
 #### Scenario: Proto regeneration does not inflate delta
 
-- **GIVEN** a base snapshot with LCOM 0 for `internal/api/gen/ghhud/v1` (all generated), and a PR that re-runs `buf generate` adding additional `Get*` accessors in the same generated file
+- **GIVEN** a base snapshot with LCOM 0 for `internal/api/gen/consumer/v1` (all generated), and a PR that re-runs `buf generate` adding additional `Get*` accessors in the same generated file
 - **WHEN** `diff --gate` compares the snapshots
 - **THEN** that module's ΔLCOM MUST be 0
 

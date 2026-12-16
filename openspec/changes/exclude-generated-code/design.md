@@ -2,16 +2,16 @@
 
 ## Context
 
-See `proposal.md` §Why. Concrete consumer evidence: gh-hud PR at
+See `proposal.md` §Why. Concrete consumer evidence: a downstream consumer PR at
 `a4436ac1924e6270d0c4062cdc74ba5b635e740e # v0.4.1` regenerating
 `internal/api/gen/**`. Structural gate failures:
 
 ```
-- lcom: module "github.com/jflowers/gh-hud/internal/api/gen/ghhud/v1" delta 49
-- lcom: module "github.com/jflowers/gh-hud/internal/api/gen/ghhud/v1/ghhudv1connect" delta 2
-- lcom: module "github.com/jflowers/gh-hud/internal/dispatch" delta 3
-- lcom: module "github.com/jflowers/gh-hud/internal/gh" delta 4
-- lcom: module "github.com/jflowers/gh-hud/internal/hub/hubtest" delta 2
+- lcom: module "example.com/consumer/internal/api/gen/consumer/v1" delta 49
+- lcom: module "example.com/consumer/internal/api/gen/consumer/v1/consumerv1connect" delta 2
+- lcom: module "example.com/consumer/internal/dispatch" delta 3
+- lcom: module "example.com/consumer/internal/gh" delta 4
+- lcom: module "example.com/consumer/internal/hub/hubtest" delta 2
 Verdict: REQUEST_CHANGES
 ```
 
@@ -73,7 +73,7 @@ header `Code generated .* DO NOT EDIT.` when collecting LCOM methods.
 
 | Criterion | Header awareness | Exclude patterns (CLI + workflow input) | Per-module allowance policy |
 |-----------|-----------------|-----------------------------------------|-----------------------------|
-| Consumer evidence | Matches 51/58 payload exactly; every failing generated file carries the header in gh-hud | Would also match, but requires caller to know and maintain the path (`internal/api/gen/**`) | Would allowlist the three generated modules but still requires policy authorship |
+| Consumer evidence | Matches 51/58 payload exactly; every failing generated file carries the header in the consumer | Would also match, but requires caller to know and maintain the path (`internal/api/gen/**`) | Would allowlist the three generated modules but still requires policy authorship |
 | Zero-config | Yes — existing consumers get fix without any change | No — every repo must adopt a flag and workflow input | No — policy file must be created and reviewed |
 | Bypass surface | Low: header is emitted by the generator, not by the caller; faking it hides your own file from cohesion review only (you still bypass nothing else) | Higher: a pattern like `**/*.go` could silently exclude hand-written code from LCOM, and review is at the caller's discretion | Highest: per-module allowances could be inflated to rubber-stamp any regression |
 | Complexity | One predicate, one call site, no new flags, no workflow schema change | New CLI flag + validation + `reusable_structural_gate.yml` inputs + env-sanitization of patterns + docs | New policy file format, path resolution, tighter/looser semantics, versioning |
@@ -153,7 +153,7 @@ After filtering, a package that had exported methods only in generated files
 will yield `len(methods)==0` → `computeLCOM4` returns 0. This is the intended
 semantics: cohesion of zero human-authored exported methods is trivially
 cohesive, matching the existing `Returns 0 if no exported methods exist`
-contract. It also means a proto-only package (common: `gen/ghhud/v1` has no
+contract. It also means a proto-only package (common: `gen/consumer/v1` has no
 hand-written methods) will have stable LCOM=0 across regenerations.
 
 A package with mixed files (e.g., `dispatch`: 3 LCOM from real code + 0 from
@@ -223,7 +223,7 @@ preserves.
 4. Rollback: revert the predicate (one call site) — LCOM returns to prior
    values, gate re-breaks for proto repos.
 5. Verification: `go test -race -count=1 ./...` and `go vet ./...`; manual
-   repro using the gh-hud evidence (or a synthetic module with a `*.pb.go`
+   repro using the consumer evidence (or a synthetic module with a `*.pb.go`
    fixture) asserting `gen` module delta 49 → 0.
 
 ## Open Questions

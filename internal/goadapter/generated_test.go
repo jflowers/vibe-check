@@ -7,7 +7,7 @@ import (
 	"github.com/zero-dot-force/vibe-check/metrics"
 )
 
-// TestGeneratedDeltaCollapses reproduces the gh-hud consumer evidence:
+// TestGeneratedDeltaCollapses reproduces the downstream consumer evidence:
 // 5 modules with deltas 49, 2, 3, 4, 2 (total 60, 51 generated). After the
 // generated-file filter, the two gen modules' LCOM collapses to 0 in both
 // snapshots, so their ΔLCOM becomes 0 and the 51 generated units disappear
@@ -29,7 +29,7 @@ func TestGeneratedDeltaCollapses(t *testing.T) {
 		t.Fatalf("mixedgen LCOM: got %d, want 1", got)
 	}
 
-	// Build synthetic base/pr graphs that mirror the gh-hud scenario post-fix.
+	// Build synthetic base/pr graphs that mirror the downstream consumer scenario post-fix.
 	// Base: gen modules at LCOM 0, human modules at pre-change values.
 	base := &metrics.ModuleGraph{
 		SchemaVersion: metrics.SchemaVersionCurrent,
@@ -38,11 +38,11 @@ func TestGeneratedDeltaCollapses(t *testing.T) {
 		Warnings:      []metrics.Warning{},
 		Cycles:        []metrics.Cycle{},
 		Modules: []metrics.ModuleResult{
-			{Module: metrics.Module{Path: "github.com/jflowers/gh-hud/internal/api/gen/ghhud/v1"}, LCOM: 0},
-			{Module: metrics.Module{Path: "github.com/jflowers/gh-hud/internal/api/gen/ghhud/v1/ghhudv1connect"}, LCOM: 0},
-			{Module: metrics.Module{Path: "github.com/jflowers/gh-hud/internal/dispatch"}, LCOM: 1},
-			{Module: metrics.Module{Path: "github.com/jflowers/gh-hud/internal/gh"}, LCOM: 2},
-			{Module: metrics.Module{Path: "github.com/jflowers/gh-hud/internal/hub/hubtest"}, LCOM: 1},
+			{Module: metrics.Module{Path: "example.com/consumer/internal/api/gen/consumer/v1"}, LCOM: 0},
+			{Module: metrics.Module{Path: "example.com/consumer/internal/api/gen/consumer/v1/consumerv1connect"}, LCOM: 0},
+			{Module: metrics.Module{Path: "example.com/consumer/internal/dispatch"}, LCOM: 1},
+			{Module: metrics.Module{Path: "example.com/consumer/internal/gh"}, LCOM: 2},
+			{Module: metrics.Module{Path: "example.com/consumer/internal/hub/hubtest"}, LCOM: 1},
 		},
 	}
 
@@ -57,11 +57,11 @@ func TestGeneratedDeltaCollapses(t *testing.T) {
 		Warnings:      []metrics.Warning{},
 		Cycles:        []metrics.Cycle{},
 		Modules: []metrics.ModuleResult{
-			{Module: metrics.Module{Path: "github.com/jflowers/gh-hud/internal/api/gen/ghhud/v1"}, LCOM: 0},
-			{Module: metrics.Module{Path: "github.com/jflowers/gh-hud/internal/api/gen/ghhud/v1/ghhudv1connect"}, LCOM: 0},
-			{Module: metrics.Module{Path: "github.com/jflowers/gh-hud/internal/dispatch"}, LCOM: 2},    // +1 (real)
-			{Module: metrics.Module{Path: "github.com/jflowers/gh-hud/internal/gh"}, LCOM: 3},          // +1
-			{Module: metrics.Module{Path: "github.com/jflowers/gh-hud/internal/hub/hubtest"}, LCOM: 2}, // +1
+			{Module: metrics.Module{Path: "example.com/consumer/internal/api/gen/consumer/v1"}, LCOM: 0},
+			{Module: metrics.Module{Path: "example.com/consumer/internal/api/gen/consumer/v1/consumerv1connect"}, LCOM: 0},
+			{Module: metrics.Module{Path: "example.com/consumer/internal/dispatch"}, LCOM: 2},    // +1 (real)
+			{Module: metrics.Module{Path: "example.com/consumer/internal/gh"}, LCOM: 3},          // +1
+			{Module: metrics.Module{Path: "example.com/consumer/internal/hub/hubtest"}, LCOM: 2}, // +1
 		},
 	}
 
@@ -75,8 +75,8 @@ func TestGeneratedDeltaCollapses(t *testing.T) {
 
 	// Generated modules must have ΔLCOM 0 — the 51-unit payload is gone.
 	for _, p := range []string{
-		"github.com/jflowers/gh-hud/internal/api/gen/ghhud/v1",
-		"github.com/jflowers/gh-hud/internal/api/gen/ghhud/v1/ghhudv1connect",
+		"example.com/consumer/internal/api/gen/consumer/v1",
+		"example.com/consumer/internal/api/gen/consumer/v1/consumerv1connect",
 	} {
 		d, ok := byPath[p]
 		if !ok {
@@ -92,9 +92,9 @@ func TestGeneratedDeltaCollapses(t *testing.T) {
 		path string
 		want int
 	}{
-		{"github.com/jflowers/gh-hud/internal/dispatch", 1},
-		{"github.com/jflowers/gh-hud/internal/gh", 1},
-		{"github.com/jflowers/gh-hud/internal/hub/hubtest", 1},
+		{"example.com/consumer/internal/dispatch", 1},
+		{"example.com/consumer/internal/gh", 1},
+		{"example.com/consumer/internal/hub/hubtest", 1},
 	}
 	for _, tt := range humanTests {
 		d := byPath[tt.path]
@@ -105,7 +105,7 @@ func TestGeneratedDeltaCollapses(t *testing.T) {
 
 	// The fixture-level genonly case (3 singleton accessors) would have been
 	// LCOM 3 without filtering. With filtering it is 0, so the 3-unit
-	// contribution vanishes from every delta — matching the 49-unit gh-hud
+	// contribution vanishes from every delta — matching the 49-unit consumer
 	// gen package collapsing to 0 in the real evidence.
 
 	// Also verify live adapter still reports StatusComplete with no warnings

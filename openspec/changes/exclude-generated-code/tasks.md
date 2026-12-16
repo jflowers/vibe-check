@@ -8,13 +8,13 @@
 
 ## 2. Fixtures and adapter-level coverage
 
-- [x] 2.1 Add test fixtures under `internal/goadapter/testdata/` for generated-code cases: (a) `generated-only/` — a module/package whose files all carry the canonical header and each export `Get*` accessors (singleton-component shape similar to `gh-hud/internal/api/gen/ghhud/v1`), (b) `mixed-gen/` — one human file + one generated file in same package, (c) hand-written baseline without header. Verify: fixtures are committed and `go list ./...` includes them.
+- [x] 2.1 Add test fixtures under `internal/goadapter/testdata/` for generated-code cases: (a) `generated-only/` — a module/package whose files all carry the canonical header and each export `Get*` accessors (singleton-component shape similar to `internal/api/gen/consumer/v1` in a downstream consumer), (b) `mixed-gen/` — one human file + one generated file in same package, (c) hand-written baseline without header. Verify: fixtures are committed and `go list ./...` includes them.
 - [x] 2.2 Extend `internal/goadapter/lcom_test.go` and `adapter_test.go` to assert spec scenarios: generated-only package LCOM 0, mixed package excludes generated methods, hand-written file still measured, proto regeneration (adding accessors to generated file) yields ΔLCOM 0 when diffed against base, and human cohesion regression in `internal/dispatch`-like package still yields ΔLCOM +1. Verify: `go test -race -count=1 ./internal/goadapter -run Test.*LCOM|Test.*Generated` passes.
 - [x] 2.3 Run full CI-equivalent verification and assert no regressions: `go test -race -count=1 ./...`, `go vet ./...`, `golangci-lint run ./...` (if configured), and `go run ./cmd/coverage-ratchet --profile coverage.out --floors coverage-floors.json` floors not lowered. Verify: all checks pass; regenerate coverage via `go test -race -count=1 -coverprofile=coverage.out ./...` before ratchet.
 
 ## 3. Consumer-evidence validation and documentation
 
-- [x] 3.1 Reproduce the gh-hud evidence in-repo: construct a synthetic module mimicking `internal/api/gen/ghhud/v1` (generated, delta 49) + `ghhudv1connect` (generated, delta 2) and assert that after the change those modules' deltas collapse to 0 while a real `dispatch`-like change still surfaces. Verify: a `TestGeneratedDeltaCollapses` integration case passes and documents the 51/58 → 0 reduction alongside the retained 7-unit real signal.
+- [x] 3.1 Reproduce the downstream consumer evidence in-repo: construct a synthetic module mimicking `internal/api/gen/consumer/v1` (generated, delta 49) + `consumerv1connect` (generated, delta 2) and assert that after the change those modules' deltas collapse to 0 while a real `dispatch`-like change still surfaces. Verify: a `TestGeneratedDeltaCollapses` integration case passes and documents the 51/58 → 0 reduction alongside the retained 7-unit real signal.
 
 ## Workflow follow-up
 

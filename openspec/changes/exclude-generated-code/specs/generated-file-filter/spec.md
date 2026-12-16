@@ -41,7 +41,7 @@ Any file classified as generated SHALL be excluded from LCOM4 computation — it
 
 #### Scenario: Generated-only package has LCOM 0
 
-- **GIVEN** a package whose only exported methods are declared in generated files (e.g., `gen/ghhud/v1` proto bindings with accessors per field)
+- **GIVEN** a package whose only exported methods are declared in generated files (e.g., `gen/consumer/v1` proto bindings with accessors per field)
 - **WHEN** `Analyze` is called
 - **THEN** the module's LCOM MUST be 0
 

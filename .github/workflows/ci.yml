@@ -2,7 +2,7 @@
 # Runs on pushes to main and pull requests targeting main.
 # The structural-gate-dogfood job (PRs only) smoke-tests the reusable
 # structural gate consumer path; the authoritative gate is vibe-check-structural-gate.yaml.
-# Dewey learnings PRs and gh-hud toolkit rollouts skip all three (jflowers/ship's
+# Dewey learnings PRs and toolkit rollout PRs skip all three (jflowers/ship's
 # pr-scope.yml); CI OK is the required check.
 name: CI — Build, Test, and Lint
 
@@ -20,8 +20,8 @@ permissions:
   contents: read
 
 jobs:
-  # Decides whether the jobs below must run: Dewey learnings PRs and gh-hud
-  # toolkit rollouts skip them; pushes and everything else run them.
+  # Decides whether the jobs below must run: Dewey learnings PRs and
+  # toolkit rollout PRs skip them; pushes and everything else run them.
   scope:
     uses: jflowers/ship/.github/workflows/pr-scope.yml@89679f740f9a24b84eeb70d28ccefec616313f01 # v0.13.0
     permissions:
