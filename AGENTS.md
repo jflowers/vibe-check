@@ -322,6 +322,7 @@ internal/goadapter/ # Go language adapter (Layer 2)
   cycles.go         # Tarjan's SCC for circular dependency detection
   extensions.go     # go.interfaceWidth and go.interfaceProximity extensions
   doc.go            # Package-level GoDoc
+  toolchain.go      # TooNew signature detection + stale-binary remediation message
   testdata/         # Test fixtures (coupling, types, lcom, extensions, partial)
 internal/ripwireadapter/  # ripwire-backed Python/TypeScript adapter (Layer 2)
   adapter.go       # Adapter struct (one type, language-parameterized) + capabilities

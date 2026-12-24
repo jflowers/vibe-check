@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -81,7 +82,9 @@ func (a *Adapter) ExtensionCapabilities() []string {
 //   - the context is cancelled or expired
 //   - no Go packages are found in the project
 //   - the module path cannot be determined
-//   - no package can be type-checked (total load failure)
+//   - no package can be type-checked (total load failure; when the analyzed
+//     module requires a newer Go version than this binary was built with,
+//     the error additionally wraps errToolchainTooOld)
 func (a *Adapter) Analyze(ctx context.Context, projectPath string) (*metrics.ModuleGraph, error) {
 	// Step 1: Validate project path.
 	if err := metrics.ValidateProjectPath(projectPath); err != nil {
@@ -111,7 +114,7 @@ func (a *Adapter) Analyze(ctx context.Context, projectPath string) (*metrics.Mod
 	// package type-checks) is handled below by emitting zeroed ModuleResults
 	// plus warnings for the individual errored packages.
 	if !anyPackageTypeChecked(pkgs) {
-		return nil, fmt.Errorf("analyze: %w: none of the %d package(s) in %s could be type-checked%s — run 'go build ./...' to see the underlying errors, then ensure all dependencies are available (e.g. run 'go mod download')", errTotalLoadFailure, len(pkgs), projectPath, firstLoadError(pkgs, modulePath))
+		return nil, fmt.Errorf("analyze: %w", totalLoadFailureError(pkgs, projectPath, modulePath, runtime.Version()))
 	}
 
 	// Build set of module-internal package paths for cycle detection.
@@ -217,6 +220,29 @@ func (a *Adapter) Analyze(ctx context.Context, projectPath string) (*metrics.Mod
 			},
 		},
 	}, nil
+}
+
+// totalLoadFailureError builds the fatal error for the total-load-failure
+// path, where packages were found but none could be type-checked. It is the
+// single decision point between the two remediations: when the collected
+// package errors carry go/types' too-new signature — the analyzed module
+// requires a Go version newer than this vibe-check binary was built with —
+// it returns an error wrapping both errTotalLoadFailure and
+// errToolchainTooOld with the reinstall-or-release-binary remediation (the
+// generic build/download advice does not apply to a stale binary); otherwise
+// it returns the generic remediation with the first package error attached,
+// byte-identical to the pre-extraction message. The signature only swaps
+// remediation text, never failure classification: both branches wrap
+// errTotalLoadFailure. binaryGo is the vibe-check binary's build version;
+// the caller supplies runtime.Version() so this stays a pure, testable
+// function of its inputs.
+func totalLoadFailureError(pkgs []*packages.Package, projectPath, modulePath, binaryGo string) error {
+	if moduleGo, _, found := toolchainTooNew(pkgs); found {
+		return fmt.Errorf("%w: %w: %s",
+			errTotalLoadFailure, errToolchainTooOld, toolchainMismatchMessage(moduleGo, binaryGo))
+	}
+	return fmt.Errorf("%w: none of the %d package(s) in %s could be type-checked%s — run 'go build ./...' to see the underlying errors, then ensure all dependencies are available (e.g. run 'go mod download')",
+		errTotalLoadFailure, len(pkgs), projectPath, firstLoadError(pkgs, modulePath))
 }
 
 // countTotalLines returns the total number of significant lines across

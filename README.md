@@ -9,14 +9,22 @@ circular-dependency detection, and emits the results as JSON.
 ## Install
 
 ```bash
-go install github.com/zero-dot-force/vibe-check/cmd/vibe-check@v0.2.0
+go install github.com/zero-dot-force/vibe-check/cmd/vibe-check@latest
 ```
 
-This resolves against the `v0.2.0` release tag, which must be published in the repository
-for module-version installs to work. When a binary is built this way (without release
+`@latest` resolves to the newest published release; pin an exact tag instead when you
+need a reproducible install. When a binary is built this way (without release
 `ldflags`), `--version` falls back to the toolchain's build info so it still reports a
 meaningful module version (commit and build date may show as `none`/`unknown` for
 module-cache installs).
+
+Building vibe-check requires a Go toolchain at least as new as its own `go`
+directive — Go 1.27 or newer. Under `GOTOOLCHAIN=auto` (Go's default), the go
+command switches to a suitable toolchain automatically; under `GOTOOLCHAIN=local`,
+the install fails with `go.mod requires go >= 1.27.0` instead of producing a binary.
+A binary built with an older toolchain fails on newer modules with an error that
+names the version gap and advises reinstalling the latest version or using a
+prebuilt release binary.
 
 ### Pre-built binaries
 
@@ -50,11 +58,15 @@ current directory (`.`). The project's language is detected from its markers (`g
 → Go, `pyproject.toml`/`setup.py`/`setup.cfg` → Python, `tsconfig.json` → TypeScript;
 markerless trees fall back to a `.py` vs `.ts`/`.tsx` file census, with ties defaulting
 to Go) and routed to the matching adapter. It writes the analysis as JSON to stdout,
-or to a file with `--output`/`-o`. Go analysis forces `GOTOOLCHAIN=local` for its
-internal `go/packages` subprocess, so it never downloads a Go toolchain named by the
-target module's `go.mod` (a trusted module that requires a newer-than-local toolchain
-must be built manually). Python and TypeScript analysis requires ripwire — see the
-next section.
+or to a file with `--output`/`-o`.
+
+Go analysis forces `GOTOOLCHAIN=local` for its internal `go/packages` subprocess, so
+it never downloads a Go toolchain named by the target module's `go.mod` (a trusted
+module that requires a newer-than-local toolchain must be built manually).
+A vibe-check binary built with a toolchain older than the target module's `go`
+directive fails with an error that names the version gap and advises reinstalling
+the latest version or using a prebuilt release binary.
+Python and TypeScript analysis requires ripwire — see the next section.
 
 ```bash
 # Analyze the current module

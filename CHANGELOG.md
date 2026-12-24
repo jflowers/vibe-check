@@ -9,6 +9,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `go install` of a vibe-check release tag can no longer build a binary too
+  old to analyze Go 1.27 modules (#193). The module's `go` directive is
+  raised from `1.26.0` to `1.27.0` (the `toolchain go1.27.5` line stays), so
+  a module-version install either builds with a go1.27-or-newer toolchain
+  (`GOTOOLCHAIN=auto`) or fails loudly with `go.mod requires go >= 1.27.0`
+  (`GOTOOLCHAIN=local`) — the observed v0.5.0 install came out built with
+  go1.26.5 while its release binary was built with go1.27.5, and that
+  installed binary rejected every package of a `go 1.27` module. A binary
+  that is already stale now fails analysis with a dedicated error: when the
+  collected package errors carry go/types' `requires newer Go version goX
+  (application built with goY)` signature, the error names the analyzed
+  module's required version and this binary's build version and advises
+  reinstalling via
+  `go install github.com/zero-dot-force/vibe-check/cmd/vibe-check@latest`
+  or using a prebuilt release binary — replacing the generic
+  `go build ./...` / `go mod download` advice, which does not apply because
+  the module builds fine and only the binary is too old. The error keeps
+  wrapping the total-load-failure sentinel (alongside a new
+  `errToolchainTooOld`); ordinary load failures keep the generic remediation
+  byte-identical; exit codes and the analyze command's forced
+  `GOTOOLCHAIN=local` subprocess behavior are unchanged. The README's
+  Install section now documents that toolchain requirement and the
+  stale-binary failure mode, its `go install` example pins `@latest` instead
+  of the stale `@v0.2.0`, and the Usage section's `GOTOOLCHAIN` note points
+  at the new error. Spec:
+  `openspec/changes/go-install-toolchain-current/specs/toolchain-currency/spec.md`
+  and `openspec/changes/go-install-toolchain-current/specs/go-adapter/spec.md`.
 - LCOM4 in `internal/goadapter` now excludes files whose leading comment
   contains the canonical generated header `Code generated ... DO NOT EDIT`
   (the `golangci-lint`/`go vet` convention). Regenerating protobuf/Connect
