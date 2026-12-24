@@ -138,8 +138,8 @@ func TestAdapter_Integration(t *testing.T) {
 	}
 
 	// Verify schema version.
-	if graph.SchemaVersion != "1.3" {
-		t.Errorf("SchemaVersion: got %q, want %q", graph.SchemaVersion, "1.3")
+	if graph.SchemaVersion != "1.4" {
+		t.Errorf("SchemaVersion: got %q, want %q", graph.SchemaVersion, "1.4")
 	}
 
 	// Verify provenance input is populated by the adapter (producer/version/

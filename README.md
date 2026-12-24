@@ -135,7 +135,7 @@ Python and TypeScript graphs are `partial` whenever any warning is present.
 | `--max-duplication` | float | unset (no check) | Fail if any module's duplication percentage exceeds this value. Must be in `[0.0, 100.0]`. Populated by the Go adapter; Python/TypeScript report duplication as unsupported (zero-valued), so the flag never fires for them. |
 | `--no-circular-deps` | bool | `false` | Treat any detected circular dependency as a violation. |
 | `--no-provenance` | bool | `false` | Omit the `provenance` object from output for byte-reproducible JSON. |
-| `--store` | bool | `false` | Add git snapshot metadata (`commitSHA`, `branch`) to `provenance.input` for drift tracking. See [Tracking drift over time](#tracking-drift-over-time). Ignored when `--no-provenance` is set. |
+| `--store` | bool | `false` | Add the git `branch` to `provenance.input` for drift tracking; `commitSHA` is populated inside a git repository with or without this flag. See [Tracking drift over time](#tracking-drift-over-time). Ignored when `--no-provenance` is set. |
 | `--timeout` | duration | none | Bound total analysis time (e.g., `30s`, `2m`). No timeout by default. |
 | `--output`, `-o` | string | stdout | Write the ModuleGraph JSON to a file instead of stdout. Exits `2` (with no partial stdout) if the file cannot be written. |
 | `--version` | — | — | Print version, commit, and build date, then exit. Use on the root command: `vibe-check --version`. |
@@ -158,7 +158,7 @@ gate.
 
 ## Output
 
-The analysis is printed to stdout as pretty-printed JSON with `schemaVersion` `"1.3"`. Each
+The analysis is printed to stdout as pretty-printed JSON with `schemaVersion` `"1.4"`. Each
 entry in `modules[]` carries `ca`, `ce`, `instability`, `abstractness`, `distance`, `lcom`,
 `exportedTypes`, `abstractTypes`, `zone`, and an optional `extensions` object. For Go, the
 extensions may include `go.interfaceWidth` (method count per exported interface) and
@@ -167,11 +167,12 @@ in `cycles` as lexicographically-sorted sets of package paths.
 
 A top-level `provenance` object records how the graph was produced: `producer` (`"vibe-check"`),
 `version` (the tool version), `generatedAt` (an RFC 3339 UTC timestamp), and `input`
-(`path` and `modulePath`). Pass `--no-provenance` to omit it for byte-reproducible output.
+(`path`, `modulePath`, and `commitSHA` — the analyzed commit whenever git metadata resolves).
+Pass `--no-provenance` to omit it for byte-reproducible output.
 
 ```json
 {
-  "schemaVersion": "1.3",
+  "schemaVersion": "1.4",
   "language": "go",
   "modules": [
     {
@@ -201,7 +202,8 @@ A top-level `provenance` object records how the graph was produced: `producer` (
     "generatedAt": "2026-09-21T12:00:00Z",
     "input": {
       "path": ".",
-      "modulePath": "github.com/you/proj"
+      "modulePath": "github.com/you/proj",
+      "commitSHA": "4f2c9e1d8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e"
     }
   }
 }
@@ -273,6 +275,7 @@ vibe-check analyze --output pr.json .          # on the PR revision
 vibe-check diff base.json pr.json              # add --json for machine-readable output
 vibe-check diff --gate base.json pr.json       # exit 1 on REQUEST_CHANGES (CI regression gate)
 vibe-check diff --markdown base.json pr.json   # byte-stable markdown report (display-only)
+vibe-check diff --expect-base-sha <base-sha> --expect-pr-sha <pr-sha> base.json pr.json   # refuse inputs from other commits
 ```
 
 `diff` computes per-module deltas (Ca, Ce, instability, abstractness, distance, LCOM), new
@@ -281,6 +284,32 @@ verdict — `APPROVE`, `COMMENT`, or `REQUEST_CHANGES`. The protected gates are
 Δinstability ≥ 0.15, Δdistance ≥ 0.20, ΔLCOM ≥ 2, or a new circular dependency (any of
 which yields `REQUEST_CHANGES`); smaller non-zero shifts yield `COMMENT`; an improving or
 flat delta yields `APPROVE`. A partial/unreliable input is always downgraded to `COMMENT`.
+
+Before computing any delta, `diff` verifies its inputs' identity, failing closed. It refuses
+with exit `2` — a diagnostic on standard error, no report — when both inputs carry
+`provenance.input.modulePath` and the values differ (snapshots of two different modules), or
+when `--expect-base-sha`/`--expect-pr-sha` names a commit that the corresponding input's
+`provenance.input.commitSHA` does not carry or does not equal; an explicit expectation is
+never silently skipped. Each expectation must be a full 40-character lowercase hexadecimal
+SHA — the form `git rev-parse` produces — and is validated before either input file is read:
+abbreviated SHAs are rejected outright and never canonicalized, and an unset flag disables
+that side's check. When a check cannot fire (an input omits provenance — for example
+`--no-provenance` output or an older snapshot — or no expectation covers a side), the delta
+still computes and a warning naming the skipped check is written to standard error, changing
+neither the report nor the exit code.
+
+The `divisor-entropy` reviewer that `vibe-check init` deploys (see
+[Deploying agents and commands](#deploying-agents-and-commands-vibe-check-init)) passes each
+side's resolved commit through the flags, pinning the comparison to the session's own
+snapshots — a stale file from another run fails the expectation instead of silently
+supplying the delta:
+
+```bash
+vibe-check diff \
+  --expect-base-sha "$(git rev-parse --verify --end-of-options origin/main)" \
+  --expect-pr-sha "$(git rev-parse --verify --end-of-options HEAD)" \
+  base.json pr.json
+```
 
 When run with `--json`, `diff` also emits a top-level `provenance` object with `producer` (the constant
 `"vibe-check"`), `version` (the tool version), and `generatedAt` (an RFC 3339 UTC timestamp); pass
@@ -295,8 +324,9 @@ protected thresholds, or the exit code, so it is never a gate input. Under `--ga
 
 By default it exits `0` whenever both inputs are valid — the verdict is data in the payload, so a
 `REQUEST_CHANGES` verdict still exits `0` — and `2` when an input is missing, unreadable, or
-schema-invalid, or when a `--max-instability-delta`, `--max-distance-delta`, or
-`--max-lcom-delta` override is looser than the protected default (overrides may only tighten).
+schema-invalid, an expectation flag is malformed, the inputs fail identity verification, or a
+`--max-instability-delta`, `--max-distance-delta`, or `--max-lcom-delta` override is looser
+than the protected default (overrides may only tighten).
 With `--gate`, a `REQUEST_CHANGES` verdict instead exits `1` (an `APPROVE` or `COMMENT` verdict
 still exits `0`), so CI can block a PR on structural regression. The verdict and reasons are
 still written to the payload; only the exit code changes. See
@@ -310,16 +340,18 @@ This gate is advisory until a repository admin enables branch protection and mar
 
 ## Tracking drift over time
 
-`--store` stamps a snapshot with the git commit and branch it was taken from:
+`--store` adds the git branch to a snapshot that already carries its commit:
 
 ```bash
 vibe-check analyze --store --output graph.json .
 ```
 
-`provenance.input` then carries `commitSHA` (the full SHA from `git rev-parse HEAD`) and
-`branch` (from `git rev-parse --abbrev-ref HEAD`, so `HEAD` on a detached checkout). Either
-field is omitted when git cannot resolve it, for example outside a repository.
-`--no-provenance` takes precedence: with both flags set, no provenance is emitted.
+`provenance.input` carries `commitSHA` (the full SHA from `git rev-parse HEAD`) whenever the
+analyzed path is in a git repository — with or without `--store` — and `branch` (from
+`git rev-parse --abbrev-ref HEAD`, so `HEAD` on a detached checkout) only with `--store`.
+Either field is omitted — never an empty string — when git cannot resolve it, for example
+outside a repository or before the first commit. `--no-provenance` takes precedence: with
+both flags set, no provenance is emitted.
 
 ```json
 "provenance": {

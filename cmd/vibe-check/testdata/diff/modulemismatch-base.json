@@ -1,0 +1,53 @@
+{
+  "schemaVersion": "1.4",
+  "language": "go",
+  "modules": [
+    {
+      "path": "ex/a",
+      "name": "ex/a",
+      "ca": 1,
+      "ce": 2,
+      "exportedTypes": 2,
+      "abstractTypes": 1,
+      "instability": 0.5,
+      "abstractness": 0.1,
+      "distance": 0.4,
+      "lcom": 3,
+      "zone": "normal",
+      "duplications": null,
+      "totalLines": 0
+    },
+    {
+      "path": "ex/b",
+      "name": "ex/b",
+      "ca": 2,
+      "ce": 0,
+      "exportedTypes": 2,
+      "abstractTypes": 1,
+      "instability": 0,
+      "abstractness": 0.2,
+      "distance": 0.8,
+      "lcom": 1,
+      "zone": "normal",
+      "duplications": null,
+      "totalLines": 0
+    }
+  ],
+  "cycles": [
+    [
+      "ex/b",
+      "ex/a"
+    ]
+  ],
+  "warnings": [],
+  "status": "complete",
+  "provenance": {
+    "producer": "vibe-check",
+    "version": "1.2.3",
+    "generatedAt": "2026-01-15T10:30:00Z",
+    "input": {
+      "path": ".",
+      "modulePath": "github.com/zero-dot-force/vibe-check"
+    }
+  }
+}

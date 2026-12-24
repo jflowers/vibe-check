@@ -50,13 +50,14 @@ func validateTopLevel(raw map[string]interface{}) error {
 
 	// Validate schemaVersion is a supported value.
 	// Accept "1.0" (no extensions), "1.1" (with extensions), "1.2" (with
-	// provenance), and "1.3" (with duplications) for backward compatibility.
+	// provenance), "1.3" (with duplications), and "1.4" (with optional
+	// provenance.input identity fields) for backward compatibility.
 	version, ok := raw["schemaVersion"].(string)
 	if !ok {
 		return fmt.Errorf("validate: field \"schemaVersion\" must be a string")
 	}
-	if version != "1.0" && version != "1.1" && version != "1.2" && version != "1.3" {
-		return fmt.Errorf("validate: unsupported schema version %q (supported: \"1.0\", \"1.1\", \"1.2\", \"1.3\")", version)
+	if version != "1.0" && version != "1.1" && version != "1.2" && version != "1.3" && version != "1.4" {
+		return fmt.Errorf("validate: unsupported schema version %q (supported: \"1.0\", \"1.1\", \"1.2\", \"1.3\", \"1.4\")", version)
 	}
 
 	// Validate language is a non-empty string.
@@ -326,7 +327,9 @@ func validateWarning(v interface{}, index int) error {
 // an input object with string path and modulePath fields. The producer, version,
 // and generatedAt fields are required whenever provenance is present, matching
 // the required-fields contract in modulegraph.schema.json so the hand-rolled
-// validator and the embedded JSON Schema stay in lockstep.
+// validator and the embedded JSON Schema stay in lockstep. The optional input
+// fields commitSHA, branch, sourceTool, sourceToolVersion, and sourceToolCommit
+// are type-checked as strings when present; absence remains valid.
 func validateProvenance(raw map[string]interface{}) error {
 	provRaw, exists := raw["provenance"]
 	if !exists {
@@ -363,6 +366,21 @@ func validateProvenance(raw map[string]interface{}) error {
 			return fmt.Errorf("validate: field \"provenance.input.%s\" must be a string", field)
 		} else if v == "" {
 			return fmt.Errorf("validate: field \"provenance.input.%s\" must be non-empty", field)
+		}
+	}
+
+	// Type-check the optional provenance.input identity fields declared by
+	// schema version 1.4: commitSHA, branch, sourceTool, sourceToolVersion,
+	// and sourceToolCommit. Each is valid when absent (unknown values are
+	// omitted, never emitted as empty strings), but a present value must be
+	// a string. Like the other provenance checks, this runs regardless of
+	// the declared schemaVersion because the embedded schema declares a
+	// single input shape for every version it accepts.
+	for _, field := range []string{"commitSHA", "branch", "sourceTool", "sourceToolVersion", "sourceToolCommit"} {
+		if v, exists := input[field]; exists {
+			if _, isString := v.(string); !isString {
+				return fmt.Errorf("validate: field \"provenance.input.%s\" must be a string", field)
+			}
 		}
 	}
 

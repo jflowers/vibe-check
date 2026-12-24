@@ -829,3 +829,242 @@ func TestValidate_ProvenanceSourceToolFields(t *testing.T) {
 		t.Errorf("absent case did not decode to empty strings: %+v", in)
 	}
 }
+
+func TestValidate_SchemaVersion14(t *testing.T) {
+	t.Parallel()
+
+	// The schema version 1.4 bump is additive: the validator accepts "1.4"
+	// alongside every older version, and type-checks the five optional
+	// provenance.input identity fields (declared by the 1.4 schema) when
+	// present. Absence of each optional field stays valid.
+	tests := []struct {
+		name    string
+		data    string
+		wantErr string
+	}{
+		{
+			name: "schema version 1.4 with all optional input fields accepted",
+			data: `{
+				"schemaVersion": "1.4",
+				"language": "go",
+				"modules": [],
+				"cycles": [],
+				"warnings": [],
+				"status": "complete",
+				"provenance": {
+					"producer": "vibe-check",
+					"version": "0.3.0",
+					"generatedAt": "2026-12-24T12:00:00Z",
+					"input": {
+						"path": ".",
+						"modulePath": "example.com/foo",
+						"commitSHA": "0123456789abcdef0123456789abcdef01234567",
+						"branch": "main",
+						"sourceTool": "ripwire",
+						"sourceToolVersion": "0.6.9",
+						"sourceToolCommit": "bedc0cdcf"
+					}
+				}
+			}`,
+			wantErr: "",
+		},
+		{
+			name: "schema version 1.0 still accepted",
+			data: `{
+				"schemaVersion": "1.0",
+				"language": "go",
+				"modules": [],
+				"cycles": [],
+				"warnings": [],
+				"status": "complete"
+			}`,
+			wantErr: "",
+		},
+		{
+			name: "schema version 1.1 still accepted",
+			data: `{
+				"schemaVersion": "1.1",
+				"language": "go",
+				"modules": [],
+				"cycles": [],
+				"warnings": [],
+				"status": "complete"
+			}`,
+			wantErr: "",
+		},
+		{
+			name: "schema version 1.2 still accepted",
+			data: `{
+				"schemaVersion": "1.2",
+				"language": "go",
+				"modules": [],
+				"cycles": [],
+				"warnings": [],
+				"status": "complete"
+			}`,
+			wantErr: "",
+		},
+		{
+			name: "schema version 1.3 still accepted",
+			data: `{
+				"schemaVersion": "1.3",
+				"language": "go",
+				"modules": [],
+				"cycles": [],
+				"warnings": [],
+				"status": "complete"
+			}`,
+			wantErr: "",
+		},
+		{
+			name: "numeric commitSHA rejected",
+			data: `{
+				"schemaVersion": "1.4",
+				"language": "go",
+				"modules": [],
+				"cycles": [],
+				"warnings": [],
+				"status": "complete",
+				"provenance": {
+					"producer": "vibe-check",
+					"version": "0.3.0",
+					"generatedAt": "2026-12-24T12:00:00Z",
+					"input": {
+						"path": ".",
+						"modulePath": "example.com/foo",
+						"commitSHA": 1234567890
+					}
+				}
+			}`,
+			wantErr: "field \"provenance.input.commitSHA\" must be a string",
+		},
+		{
+			name: "boolean branch rejected",
+			data: `{
+				"schemaVersion": "1.4",
+				"language": "go",
+				"modules": [],
+				"cycles": [],
+				"warnings": [],
+				"status": "complete",
+				"provenance": {
+					"producer": "vibe-check",
+					"version": "0.3.0",
+					"generatedAt": "2026-12-24T12:00:00Z",
+					"input": {
+						"path": ".",
+						"modulePath": "example.com/foo",
+						"branch": true
+					}
+				}
+			}`,
+			wantErr: "field \"provenance.input.branch\" must be a string",
+		},
+		{
+			name: "array sourceTool rejected",
+			data: `{
+				"schemaVersion": "1.4",
+				"language": "go",
+				"modules": [],
+				"cycles": [],
+				"warnings": [],
+				"status": "complete",
+				"provenance": {
+					"producer": "vibe-check",
+					"version": "0.3.0",
+					"generatedAt": "2026-12-24T12:00:00Z",
+					"input": {
+						"path": ".",
+						"modulePath": "example.com/foo",
+						"sourceTool": ["ripwire"]
+					}
+				}
+			}`,
+			wantErr: "field \"provenance.input.sourceTool\" must be a string",
+		},
+		{
+			name: "numeric sourceToolVersion rejected",
+			data: `{
+				"schemaVersion": "1.4",
+				"language": "go",
+				"modules": [],
+				"cycles": [],
+				"warnings": [],
+				"status": "complete",
+				"provenance": {
+					"producer": "vibe-check",
+					"version": "0.3.0",
+					"generatedAt": "2026-12-24T12:00:00Z",
+					"input": {
+						"path": ".",
+						"modulePath": "example.com/foo",
+						"sourceToolVersion": 0.6
+					}
+				}
+			}`,
+			wantErr: "field \"provenance.input.sourceToolVersion\" must be a string",
+		},
+		{
+			name: "object sourceToolCommit rejected",
+			data: `{
+				"schemaVersion": "1.4",
+				"language": "go",
+				"modules": [],
+				"cycles": [],
+				"warnings": [],
+				"status": "complete",
+				"provenance": {
+					"producer": "vibe-check",
+					"version": "0.3.0",
+					"generatedAt": "2026-12-24T12:00:00Z",
+					"input": {
+						"path": ".",
+						"modulePath": "example.com/foo",
+						"sourceToolCommit": {"sha": "bedc0cdcf"}
+					}
+				}
+			}`,
+			wantErr: "field \"provenance.input.sourceToolCommit\" must be a string",
+		},
+		{
+			name: "absent optional input fields accepted",
+			data: `{
+				"schemaVersion": "1.4",
+				"language": "go",
+				"modules": [],
+				"cycles": [],
+				"warnings": [],
+				"status": "complete",
+				"provenance": {
+					"producer": "vibe-check",
+					"version": "0.3.0",
+					"generatedAt": "2026-12-24T12:00:00Z",
+					"input": {
+						"path": ".",
+						"modulePath": "example.com/foo"
+					}
+				}
+			}`,
+			wantErr: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := Validate([]byte(tt.data))
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Errorf("Validate returned unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("Validate returned nil error, want error containing %q", tt.wantErr)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("Validate error = %v, want error containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}

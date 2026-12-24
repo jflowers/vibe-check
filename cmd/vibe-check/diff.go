@@ -54,6 +54,17 @@ type DiffOptions struct {
 	// verdict still exits 0, and tool failures (unreadable/schema-invalid input)
 	// still exit 2.
 	Gate bool
+	// ExpectBaseSHA, when non-empty, requires the base input's
+	// provenance.input.commitSHA to equal this value: a missing or unequal SHA
+	// is an exit-2 refusal with no report output (fail-closed — an explicit
+	// expectation is never silently skipped). The value must be a full
+	// 40-character lowercase hexadecimal commit SHA; any other non-empty value
+	// is rejected at flag validation, before either input file is read. Empty
+	// disables the base commit check.
+	ExpectBaseSHA string
+	// ExpectPRSHA is ExpectBaseSHA's counterpart for the PR input
+	// (--expect-pr-sha). Empty disables the PR commit check.
+	ExpectPRSHA string
 }
 
 // DiffResult contains the outcome of a diff comparison.
@@ -111,12 +122,21 @@ type diffJSON struct {
 //     failure). The report — table, markdown, or JSON — is still written to
 //     opts.Stdout; the non-zero exit code signals CI to block the PR. An
 //     APPROVE or COMMENT verdict exits 0.
-//   - 2: the output flags conflict (--json together with --markdown), or
-//     either input is missing/unreadable or fails ModuleGraph schema
-//     validation. In that case nothing is written to opts.Stdout and the
-//     returned error describes the failure for the command layer to report.
+//   - 2: the output flags conflict (--json together with --markdown), an
+//     expectation flag is malformed (--expect-base-sha or --expect-pr-sha is
+//     not a 40-character lowercase hexadecimal commit SHA), either input is
+//     missing/unreadable or fails ModuleGraph schema validation, or the
+//     inputs fail identity verification (provenance module paths that
+//     provably differ, or a commitSHA that does not match its expectation).
+//     In that case nothing is written to opts.Stdout and the returned error
+//     describes the failure for the command layer to report.
 //
 // RunDiff never writes a partial payload to opts.Stdout on any error path.
+// When an identity check cannot fire — an input omits provenance (for
+// example --no-provenance analyze output or a pre-1.2 snapshot), or a side
+// carries no expectation — RunDiff writes a warning naming the skipped check
+// to opts.Stderr. Warnings are stderr-only: they never enter the report
+// bytes and never change the exit code.
 func RunDiff(ctx context.Context, opts DiffOptions) (*DiffResult, error) {
 	// Step 0: Validate the output flags. Flag validation runs BEFORE any file
 	// is read so a conflicting combination is rejected with no filesystem
@@ -127,6 +147,19 @@ func RunDiff(ctx context.Context, opts DiffOptions) (*DiffResult, error) {
 	if opts.JSON && opts.Markdown {
 		return &DiffResult{ExitCode: 2}, fmt.Errorf(
 			"--json and --markdown are mutually exclusive: pass --json for the machine-readable payload or --markdown for the markdown report, not both")
+	}
+
+	// Step 0b: Validate the expectation flags' format. Like the output-flag
+	// check above, this runs BEFORE any file is read so a malformed
+	// expectation is refused with no filesystem access — the diff-command
+	// capability's Fail-Closed Ordering requirement. An abbreviated or
+	// uppercase SHA never reaches the identity checks: it is rejected here,
+	// never canonicalized.
+	if err := metrics.ValidateExpectationSHA(opts.ExpectBaseSHA, "--expect-base-sha"); err != nil {
+		return &DiffResult{ExitCode: 2}, fmt.Errorf("invalid expectation flag: %w", err)
+	}
+	if err := metrics.ValidateExpectationSHA(opts.ExpectPRSHA, "--expect-pr-sha"); err != nil {
+		return &DiffResult{ExitCode: 2}, fmt.Errorf("invalid expectation flag: %w", err)
 	}
 
 	// Step 1: Read both inputs. A missing or unreadable file is a tool failure
@@ -157,6 +190,24 @@ func RunDiff(ctx context.Context, opts DiffOptions) (*DiffResult, error) {
 	}
 	if err := json.Unmarshal(prData, &pr); err != nil {
 		return &DiffResult{ExitCode: 2}, fmt.Errorf("parse pr file %s: %w", opts.PRPath, err)
+	}
+
+	// Step 3b: Verify input identity after schema validation and before any
+	// delta computation — the diff-command capability's Input Identity
+	// Verification requirement. A refusal is a tool failure: exit 2, a
+	// wrapped diagnostic, and nothing on stdout. The check is pure
+	// (metrics.VerifyInputIdentity); this wiring stays thin.
+	if err := metrics.VerifyInputIdentity(&base, &pr, opts.ExpectBaseSHA, opts.ExpectPRSHA); err != nil {
+		return &DiffResult{ExitCode: 2}, fmt.Errorf("verify input identity: %w", err)
+	}
+
+	// A nil return can still mean a check could not fire (absent provenance,
+	// or a side no expectation covers). VerifyInputIdentity reports only
+	// error or nil, so the skip detail is derived here to name each unchecked
+	// condition on stderr — the Skipped-Check Warning requirement. Warnings
+	// never reach the report bytes or the exit code.
+	for _, warning := range identitySkipWarnings(&base, &pr, opts.ExpectBaseSHA, opts.ExpectPRSHA) {
+		_, _ = fmt.Fprintln(opts.Stderr, warning)
 	}
 
 	// Step 4: Compute the delta and verdict. Both are pure and deterministic.
@@ -200,6 +251,50 @@ func RunDiff(ctx context.Context, opts DiffOptions) (*DiffResult, error) {
 		Reasons:  reasons,
 		ExitCode: exitCode,
 	}, nil
+}
+
+// identitySkipWarnings derives the skipped-identity-check warnings RunDiff
+// writes to standard error after metrics.VerifyInputIdentity returns nil.
+// The pure helper reports only error or nil — never which checks could not
+// fire — so this function re-derives the skip detail (provenance, modulePath,
+// and expectation presence) to name each unchecked condition, per the
+// diff-command capability's Skipped-Check Warning requirement: a skipped
+// check is never silent, but it is also never a refusal.
+//
+// The empty-modulePath branch mirrors the pure helper's own skip predicate
+// (absent provenance or modulePath) so the two never diverge; through RunDiff
+// it is unreachable in practice because metrics.Validate rejects a present
+// provenance whose input.modulePath is empty, leaving absent provenance
+// (--no-provenance output, pre-1.2 snapshots) as the live skip cause.
+//
+// Warnings are stderr-only: they never enter the report payload, its
+// committed goldens, or the exit code.
+func identitySkipWarnings(base, pr *metrics.ModuleGraph, expectBaseSHA, expectPRSHA string) []string {
+	sides := []struct {
+		name   string               // human-readable side name used in the warning
+		g      *metrics.ModuleGraph // the side's graph
+		expect string               // the side's commit-SHA expectation ("" = uncovered)
+		flag   string               // the flag that would cover the side
+	}{
+		{name: "base", g: base, expect: expectBaseSHA, flag: "--expect-base-sha"},
+		{name: "PR", g: pr, expect: expectPRSHA, flag: "--expect-pr-sha"},
+	}
+	var warnings []string
+	for _, side := range sides {
+		switch {
+		case side.g == nil || side.g.Provenance == nil:
+			warnings = append(warnings, fmt.Sprintf(
+				"warning: skipped module identity check: %s input has no provenance; the inputs' module paths could not be compared", side.name))
+		case side.g.Provenance.Input.ModulePath == "":
+			warnings = append(warnings, fmt.Sprintf(
+				"warning: skipped module identity check: %s input has no provenance.input.modulePath; the inputs' module paths could not be compared", side.name))
+		}
+		if side.expect == "" {
+			warnings = append(warnings, fmt.Sprintf(
+				"warning: skipped %s commit identity check: no %s expectation given; the %s input's commitSHA was not verified", side.name, side.flag, side.name))
+		}
+	}
+	return warnings
 }
 
 // writeDiffJSON renders the diff as a single indented JSON object to w and
@@ -361,6 +456,8 @@ func diffCmd() *cobra.Command {
 		maxLCOMDelta        int
 		noProvenance        bool
 		gate                bool
+		expectBaseSHA       string
+		expectPRSHA         string
 	)
 
 	defaults := metrics.DefaultVerdictThresholds()
@@ -393,6 +490,21 @@ regression.
 The --max-*-delta override flags are TIGHTEN-ONLY: a value looser than the
 protected default (instability 0.15, distance 0.20, LCOM 2) is rejected with
 exit code 2.
+
+Identity verification: diff refuses inputs that provably describe different
+modules (both inputs carry provenance.input.modulePath and the values differ)
+with exit code 2 and no payload. The --expect-base-sha and --expect-pr-sha
+flags pin each input's commit identity: a set expectation must equal the
+corresponding input's provenance.input.commitSHA exactly, and a missing or
+unequal SHA exits 2 with no payload — an explicit expectation is never
+silently skipped. Each expectation must be a full 40-character lowercase
+hexadecimal git commit SHA, the form 'git rev-parse' produces; abbreviated
+SHAs are rejected at flag validation — before either input file is read —
+and never canonicalized. An unset flag disables that side's check. When a
+check cannot fire (an input omits provenance or provenance.input.modulePath,
+or a side carries no expectation), diff computes the delta normally and names
+the skipped check in a warning on standard error; warnings never enter the
+report.
 
 With --json, a provenance envelope (producer, version, generatedAt) is included
 by default so downstream consumers can attribute and audit the output. Use
@@ -432,15 +544,17 @@ by default so downstream consumers can attribute and audit the output. Use
 			defer stop()
 
 			opts := DiffOptions{
-				Stdout:       cmd.OutOrStdout(),
-				Stderr:       cmd.ErrOrStderr(),
-				BasePath:     args[0],
-				PRPath:       args[1],
-				Thresholds:   thresholds,
-				JSON:         jsonOut,
-				Markdown:     markdownOut,
-				NoProvenance: noProvenance,
-				Gate:         gate,
+				Stdout:        cmd.OutOrStdout(),
+				Stderr:        cmd.ErrOrStderr(),
+				BasePath:      args[0],
+				PRPath:        args[1],
+				Thresholds:    thresholds,
+				JSON:          jsonOut,
+				Markdown:      markdownOut,
+				NoProvenance:  noProvenance,
+				Gate:          gate,
+				ExpectBaseSHA: expectBaseSHA,
+				ExpectPRSHA:   expectPRSHA,
 			}
 
 			result, err := RunDiff(ctx, opts)
@@ -477,6 +591,10 @@ by default so downstream consumers can attribute and audit the output. Use
 	cmd.Flags().IntVar(&maxLCOMDelta, "max-lcom-delta", defaults.MaxLCOMDelta, "Tighten-only LCOM-increase gate (must be <= 2)")
 	cmd.Flags().BoolVar(&noProvenance, "no-provenance", false, "Omit provenance metadata for byte-reproducible output")
 	cmd.Flags().BoolVar(&gate, "gate", false, "Exit 1 when the verdict is REQUEST_CHANGES (for CI regression gating)")
+	cmd.Flags().StringVar(&expectBaseSHA, "expect-base-sha", "",
+		"Require the base input's provenance.input.commitSHA to equal this full 40-character lowercase hexadecimal commit SHA (empty disables the check; abbreviated SHAs are rejected, never canonicalized; a missing or unequal SHA exits 2)")
+	cmd.Flags().StringVar(&expectPRSHA, "expect-pr-sha", "",
+		"Require the PR input's provenance.input.commitSHA to equal this full 40-character lowercase hexadecimal commit SHA (empty disables the check; abbreviated SHAs are rejected, never canonicalized; a missing or unequal SHA exits 2)")
 
 	return cmd
 }

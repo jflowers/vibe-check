@@ -55,10 +55,11 @@ type AnalyzeOptions struct {
 	// default.
 	NoProvenance bool
 
-	// Store when true enriches the provenance object with snapshot metadata:
-	// commitSHA, branch, and modulePath. These fields enable architectural
-	// drift tracking when snapshots are archived in Dewey. --no-provenance
-	// takes precedence: when both are set, no provenance is emitted.
+	// Store when true adds the branch field to the provenance input, enabling
+	// architectural drift tracking when snapshots are archived in Dewey.
+	// commitSHA is populated whenever provenance is emitted and git metadata
+	// resolves, independent of this flag. --no-provenance takes precedence:
+	// when both are set, no provenance is emitted.
 	Store bool
 }
 
@@ -134,8 +135,12 @@ func RunAnalyze(ctx context.Context, opts AnalyzeOptions) (*AnalyzeResult, error
 	// (analyzed path + resolved module path); the CLI fills in the remaining
 	// producer/version/generatedAt fields. With --no-provenance, provenance is
 	// dropped entirely so output is byte-reproducible across runs.
-	// With --store, snapshot metadata (commitSHA, branch) is resolved from git
-	// and added to the provenance input for architectural drift tracking.
+	// commitSHA is part of input identity (design D5): it is resolved from git
+	// whenever provenance is emitted, regardless of --store, so diff consumers
+	// can verify snapshot identity without the opt-in drift-tracking flag.
+	// Only branch stays --store-gated. Both fields follow the
+	// omitted-when-unknown contract: when git resolution fails (no repository,
+	// unborn HEAD) the serialized keys are absent, never empty strings.
 	if opts.NoProvenance {
 		graph.Provenance = nil
 	} else {
@@ -147,9 +152,9 @@ func RunAnalyze(ctx context.Context, opts AnalyzeOptions) (*AnalyzeResult, error
 		graph.Provenance.Version = env.Version
 		graph.Provenance.GeneratedAt = env.GeneratedAt
 
+		commitSHA, branch := resolveGitMetadata(opts.Path)
+		graph.Provenance.Input.CommitSHA = commitSHA
 		if opts.Store {
-			commitSHA, branch := resolveGitMetadata(opts.Path)
-			graph.Provenance.Input.CommitSHA = commitSHA
 			graph.Provenance.Input.Branch = branch
 		}
 	}
@@ -342,8 +347,11 @@ PATH (the error output and README name the exact required version); the
 command fails closed with exit code 2 when that binary is absent or is the
 wrong build.
 
-Output is JSON conforming to the ModuleGraph schema (version 1.3).
+Output is JSON conforming to the ModuleGraph schema (version 1.4).
 Use --no-provenance to omit provenance metadata for byte-reproducible output.
+The provenance input carries the analyzed path, the resolved module path and,
+inside a git repository, the full commit SHA at analysis time. Use --store to
+additionally record the branch name for architectural drift tracking.
 Graphs carrying analysis caveats (for example ripwire error budgets) are
 marked with status "partial" rather than "complete".
 
@@ -422,7 +430,7 @@ stdout, even when violations are detected.`,
 	cmd.Flags().Float64VarP(&maxDuplication, "max-duplication", "", 5.0, "Maximum allowed duplication percentage [0.0, 100.0]")
 	cmd.Flags().BoolVar(&noCircularDeps, "no-circular-deps", false, "Treat circular dependencies as violations")
 	cmd.Flags().BoolVar(&noProvenance, "no-provenance", false, "Omit provenance metadata for byte-reproducible output")
-	cmd.Flags().BoolVar(&store, "store", false, "Enrich provenance with snapshot metadata (commitSHA, branch) for drift tracking")
+	cmd.Flags().BoolVar(&store, "store", false, "Add the branch name to provenance input for drift tracking (commitSHA is always included inside a git repository)")
 	cmd.Flags().DurationVar(&timeout, "timeout", 0, "Analysis timeout (e.g., 30s, 2m)")
 	cmd.Flags().StringVarP(&output, "output", "o", "", "Write ModuleGraph JSON to file instead of stdout")
 

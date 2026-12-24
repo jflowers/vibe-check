@@ -72,7 +72,7 @@ func (a *Adapter) ExtensionCapabilities() []string {
 // type classification (exported/abstract), LCOM4 cohesion, derived metrics
 // (instability, abstractness, distance, zone), and detects circular dependencies.
 //
-// The returned [metrics.ModuleGraph] conforms to schema version "1.3".
+// The returned [metrics.ModuleGraph] conforms to schema version "1.4".
 // Status is [metrics.StatusComplete] when all packages load without errors,
 // or [metrics.StatusPartial] when some packages have errors but analysis
 // can still proceed.

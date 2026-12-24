@@ -1101,6 +1101,7 @@ func TestDiffCommand_Help(t *testing.T) {
 	output := out.String()
 	for _, want := range []string{
 		"diff", "--json", "--markdown", "--gate", "--max-instability-delta", "--max-distance-delta", "--max-lcom-delta",
+		"--expect-base-sha", "--expect-pr-sha", "40-character lowercase hexadecimal",
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("help output missing %q", want)
@@ -1624,4 +1625,756 @@ func TestDiffGoldenFixtures_Contract(t *testing.T) {
 			}
 		})
 	}
+}
+
+// --- Task 2.2: input identity verification ------------------------------------
+
+// diffSHABase and diffSHAPR are fixture commit SHAs in the canonical
+// `git rev-parse` form (40 lowercase hexadecimal characters), mirroring the
+// constants metrics/identity_test.go uses so the pure-helper and CLI-wiring
+// layers pin the same values.
+const (
+	diffSHABase = "0123456789abcdef0123456789abcdef01234567"
+	diffSHAPR   = "89abcdef0123456789abcdef0123456789abcdef"
+)
+
+// withGraphProvenance returns a copy of g carrying provenance with the given
+// module path and commit SHA. Provenance is metadata only — it never feeds
+// ComputeDelta or DecideVerdict — so the fixture's expected verdict is
+// unchanged. An empty commitSHA serializes without the key (omitempty),
+// matching analyze output outside a git repository.
+func withGraphProvenance(g metrics.ModuleGraph, modulePath, commitSHA string) metrics.ModuleGraph {
+	g.Provenance = &metrics.Provenance{
+		Producer:    "vibe-check",
+		Version:     "test",
+		GeneratedAt: "2026-12-24T00:00:00Z",
+		Input: metrics.ProvenanceInput{
+			Path:       "/workspace/example",
+			ModulePath: modulePath,
+			CommitSHA:  commitSHA,
+		},
+	}
+	return g
+}
+
+// TestRunDiff_IdentityVerification covers the diff-command delta's Input
+// Identity Verification, Expectation Flag Validation, and Fail-Closed
+// Ordering requirements at the RunDiff wiring level: identity refusals exit
+// 2 with nothing on stdout, the expectation-format gate fires before either
+// input file is read and before the identity checks, and matching
+// expectations produce a normal verdict with exit 0. The pure helpers' own
+// contracts are pinned in metrics/identity_test.go (task 2.1); this table
+// pins the wiring.
+func TestRunDiff_IdentityVerification(t *testing.T) {
+	t.Parallel()
+
+	const (
+		baseModule = "example.com/base-module"
+		prModule   = "example.com/pr-module"
+		sameModule = "example.com/same-module"
+	)
+
+	baseFixture, prFixture := improvementFixtures()
+
+	tests := []struct {
+		name        string
+		base        metrics.ModuleGraph
+		pr          metrics.ModuleGraph
+		expectBase  string
+		expectPR    string
+		baseMissing bool // point BasePath at a nonexistent file
+		wantErr     bool
+		wantExit    int
+		wantVerb    metrics.Verdict // asserted when wantErr is false
+		wantErrSubs []string
+		notErrSubs  []string
+	}{
+		{
+			// Input Identity Verification: mismatched module paths refused.
+			name:        "mismatched_module_paths_refused",
+			base:        withGraphProvenance(baseFixture, baseModule, diffSHABase),
+			pr:          withGraphProvenance(prFixture, prModule, diffSHAPR),
+			wantErr:     true,
+			wantExit:    2,
+			wantErrSubs: []string{"verify input identity", "input identity mismatch", baseModule, prModule},
+		},
+		{
+			// Expected commit SHA mismatch refused.
+			name:        "expectation_mismatch_refused",
+			base:        withGraphProvenance(baseFixture, sameModule, diffSHABase),
+			pr:          withGraphProvenance(prFixture, sameModule, diffSHAPR),
+			expectBase:  diffSHAPR, // deliberately not the base input's SHA
+			wantErr:     true,
+			wantExit:    2,
+			wantErrSubs: []string{"base commit identity mismatch", diffSHAPR, diffSHABase},
+		},
+		{
+			// Expected commit SHA missing refused: provenance present but no
+			// commitSHA (analyze outside a git repository).
+			name:        "expectation_missing_commit_sha_refused",
+			base:        withGraphProvenance(baseFixture, sameModule, ""),
+			pr:          withGraphProvenance(prFixture, sameModule, diffSHAPR),
+			expectBase:  diffSHABase,
+			wantErr:     true,
+			wantExit:    2,
+			wantErrSubs: []string{"base commit identity could not be verified", diffSHABase},
+		},
+		{
+			// Expected commit SHA missing refused: no provenance at all.
+			name:        "expectation_missing_provenance_refused",
+			base:        baseFixture,
+			pr:          withGraphProvenance(prFixture, sameModule, diffSHAPR),
+			expectBase:  diffSHABase,
+			wantErr:     true,
+			wantExit:    2,
+			wantErrSubs: []string{"base commit identity could not be verified", diffSHABase},
+		},
+		{
+			// Expectation Flag Validation + Fail-Closed Ordering: an
+			// abbreviated SHA is rejected at flag validation, before either
+			// input file is read — a nonexistent base would otherwise fail
+			// with "read base file".
+			name:        "abbreviated_sha_rejected_before_file_reads",
+			base:        baseFixture,
+			pr:          prFixture,
+			expectBase:  "0123456", // abbreviated SHA
+			baseMissing: true,
+			wantErr:     true,
+			wantExit:    2,
+			wantErrSubs: []string{"--expect-base-sha", "40-character lowercase hexadecimal"},
+			notErrSubs:  []string{"read base file", "read pr file"},
+		},
+		{
+			// Fail-Closed Ordering: the format refusal fires first even when
+			// the inputs would also fail the identity checks — the identity
+			// checks are never reached, so neither module path may appear.
+			name:        "malformed_expectation_precedes_identity_checks",
+			base:        withGraphProvenance(baseFixture, baseModule, diffSHABase),
+			pr:          withGraphProvenance(prFixture, prModule, diffSHAPR),
+			expectPR:    strings.ToUpper(diffSHAPR), // uppercase hexadecimal
+			wantErr:     true,
+			wantExit:    2,
+			wantErrSubs: []string{"--expect-pr-sha", "40-character lowercase hexadecimal"},
+			notErrSubs:  []string{baseModule, prModule},
+		},
+		{
+			// Expected commit SHA satisfied: matching expectations compute
+			// the delta and report the verdict normally, exit 0, with no
+			// skipped-check warnings (every check fired).
+			name:       "matching_expectations_normal_verdict",
+			base:       withGraphProvenance(baseFixture, sameModule, diffSHABase),
+			pr:         withGraphProvenance(prFixture, sameModule, diffSHAPR),
+			expectBase: diffSHABase,
+			expectPR:   diffSHAPR,
+			wantExit:   0,
+			wantVerb:   metrics.VerdictApprove,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			basePath, prPath := writeGraphPair(t, tt.base, tt.pr)
+			if tt.baseMissing {
+				basePath = filepath.Join(t.TempDir(), "missing-base.json")
+			}
+
+			var stdout, stderr bytes.Buffer
+			result, err := RunDiff(context.Background(), DiffOptions{
+				Stdout:        &stdout,
+				Stderr:        &stderr,
+				BasePath:      basePath,
+				PRPath:        prPath,
+				Thresholds:    metrics.DefaultVerdictThresholds(),
+				JSON:          true,
+				ExpectBaseSHA: tt.expectBase,
+				ExpectPRSHA:   tt.expectPR,
+			})
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("RunDiff returned nil error, want a refusal")
+				}
+				if result.ExitCode != tt.wantExit {
+					t.Errorf("ExitCode: got %d, want %d", result.ExitCode, tt.wantExit)
+				}
+				if stdout.Len() != 0 {
+					t.Errorf("stdout must be empty on a refusal (no payload), got %d bytes: %s", stdout.Len(), stdout.String())
+				}
+				for _, sub := range tt.wantErrSubs {
+					if !strings.Contains(err.Error(), sub) {
+						t.Errorf("error %q does not contain %q", err.Error(), sub)
+					}
+				}
+				for _, sub := range tt.notErrSubs {
+					if strings.Contains(err.Error(), sub) {
+						t.Errorf("error %q must not contain %q", err.Error(), sub)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("RunDiff returned error: %v", err)
+			}
+			if result.ExitCode != tt.wantExit {
+				t.Errorf("ExitCode: got %d, want %d", result.ExitCode, tt.wantExit)
+			}
+			if result.Verdict != tt.wantVerb {
+				t.Errorf("verdict: got %v, want %v", result.Verdict, tt.wantVerb)
+			}
+			var out decodedDiff
+			if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
+				t.Fatalf("unmarshal diff json: %v\npayload: %s", err, stdout.String())
+			}
+			if out.Verdict != string(tt.wantVerb) {
+				t.Errorf("payload verdict: got %v, want %v", out.Verdict, tt.wantVerb)
+			}
+			if strings.Contains(stderr.String(), "warning:") {
+				t.Errorf("stderr must carry no skipped-check warnings when every check fired, got: %s", stderr.String())
+			}
+		})
+	}
+}
+
+// TestIdentitySkipWarnings pins the Skipped-Check Warning requirement's
+// derivation: which absent data produces which warning, and that full
+// coverage produces none. RunDiff-level behavior (stderr-only, payload
+// untouched) is pinned by TestRunDiff_SkippedCheckWarningPreservesGoldens;
+// this table covers the derivation's branches directly, including the
+// empty-modulePath branch that metrics.Validate keeps unreachable through
+// RunDiff.
+func TestIdentitySkipWarnings(t *testing.T) {
+	t.Parallel()
+
+	provenanced := func(modulePath string) *metrics.ModuleGraph {
+		return &metrics.ModuleGraph{Provenance: &metrics.Provenance{
+			Input: metrics.ProvenanceInput{ModulePath: modulePath},
+		}}
+	}
+
+	tests := []struct {
+		name       string
+		base       *metrics.ModuleGraph
+		pr         *metrics.ModuleGraph
+		expectBase string
+		expectPR   string
+		wantCount  int
+		wantSubs   []string
+		notSubs    []string
+	}{
+		{
+			name:       "full_coverage_emits_no_warnings",
+			base:       provenanced("example.com/mod"),
+			pr:         provenanced("example.com/mod"),
+			expectBase: diffSHABase,
+			expectPR:   diffSHAPR,
+		},
+		{
+			// Both sides carry modulePath, so the module check fires; only
+			// the uncovered commit checks warn.
+			name:      "uncovered_sides_warn_commit_identity_only",
+			base:      provenanced("example.com/mod"),
+			pr:        provenanced("example.com/mod"),
+			wantCount: 2,
+			wantSubs: []string{
+				"skipped base commit identity check: no --expect-base-sha expectation given",
+				"skipped PR commit identity check: no --expect-pr-sha expectation given",
+			},
+			notSubs: []string{"skipped module identity check"},
+		},
+		{
+			// The absent-provenance fallback: every check is skipped and
+			// every skip is named.
+			name:      "absent_provenance_warns_module_and_commit_identity",
+			base:      &metrics.ModuleGraph{},
+			pr:        &metrics.ModuleGraph{},
+			wantCount: 4,
+			wantSubs: []string{
+				"skipped module identity check: base input has no provenance",
+				"skipped module identity check: PR input has no provenance",
+				"skipped base commit identity check",
+				"skipped PR commit identity check",
+			},
+		},
+		{
+			// Provenance present but modulePath empty: unreachable through
+			// RunDiff (metrics.Validate rejects it), pinned here so the
+			// derivation stays in lockstep with the pure helper's skip
+			// predicate.
+			name:      "empty_module_path_warns_module_identity",
+			base:      provenanced(""),
+			pr:        provenanced("example.com/mod"),
+			wantCount: 3,
+			wantSubs: []string{
+				"skipped module identity check: base input has no provenance.input.modulePath",
+				"skipped base commit identity check",
+				"skipped PR commit identity check",
+			},
+			notSubs: []string{"PR input has no provenance"},
+		},
+		{
+			// Nil graphs are tolerated, mirroring the pure helper.
+			name:      "nil_graphs_tolerated",
+			wantCount: 4,
+			wantSubs: []string{
+				"skipped module identity check: base input has no provenance",
+				"skipped module identity check: PR input has no provenance",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			warnings := identitySkipWarnings(tt.base, tt.pr, tt.expectBase, tt.expectPR)
+			if len(warnings) != tt.wantCount {
+				t.Errorf("warning count: got %d (%v), want %d", len(warnings), warnings, tt.wantCount)
+			}
+			joined := strings.Join(warnings, "\n")
+			for _, sub := range tt.wantSubs {
+				if !strings.Contains(joined, sub) {
+					t.Errorf("warnings %q do not contain %q", joined, sub)
+				}
+			}
+			for _, sub := range tt.notSubs {
+				if strings.Contains(joined, sub) {
+					t.Errorf("warnings %q must not contain %q", joined, sub)
+				}
+			}
+		})
+	}
+}
+
+// TestRunDiff_SkippedCheckWarningPreservesGoldens pins the Skipped-Check
+// Warning requirement's payload contract on the provenance-less committed
+// fixture pairs: with no expectation flags every identity check is skipped,
+// each skipped check is named in a warning on standard error, and the report
+// payload stays byte-identical to the committed goldens — a warning never
+// enters the report bytes.
+func TestRunDiff_SkippedCheckWarningPreservesGoldens(t *testing.T) {
+	t.Parallel()
+
+	// Under -update the golden-writer tests may rewrite these files
+	// concurrently; regeneration is their job (single writer per file).
+	if *updateGoldens {
+		t.Skip("golden regeneration is handled by TestRunDiff_MarkdownGoldenFiles and TestRunDiff_DefaultTableGolden")
+	}
+
+	tests := []struct {
+		name     string
+		fixture  string
+		markdown bool
+		goldenFn func(string) string
+	}{
+		{name: "improved_markdown", fixture: "improved", markdown: true, goldenFn: diffGoldenPath},
+		{name: "declined_markdown", fixture: "declined", markdown: true, goldenFn: diffGoldenPath},
+		{name: "declined_table", fixture: "declined", markdown: false, goldenFn: diffTableGoldenPath},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			basePath, prPath := diffFixturePair(tt.fixture)
+
+			var stdout, stderr bytes.Buffer
+			result, err := RunDiff(context.Background(), DiffOptions{
+				Stdout:     &stdout,
+				Stderr:     &stderr,
+				BasePath:   basePath,
+				PRPath:     prPath,
+				Thresholds: metrics.DefaultVerdictThresholds(),
+				Markdown:   tt.markdown,
+			})
+			if err != nil {
+				t.Fatalf("RunDiff returned error: %v", err)
+			}
+			if result.ExitCode != 0 {
+				t.Errorf("ExitCode: got %d, want 0 (a skipped check is never a refusal)", result.ExitCode)
+			}
+
+			got := stdout.String()
+			want, err := os.ReadFile(tt.goldenFn(tt.fixture))
+			if err != nil {
+				t.Fatalf("read golden: %v", err)
+			}
+			if got != string(want) {
+				t.Errorf("report payload for %s is not byte-identical to the committed golden:\ngot:\n%s\nwant:\n%s", tt.fixture, got, want)
+			}
+
+			// The skipped checks are named on standard error, never silently
+			// skipped: both inputs lack provenance, so the module-identity
+			// check cannot fire, and no expectation covers either side.
+			for _, sub := range []string{
+				"skipped module identity check: base input has no provenance",
+				"skipped module identity check: PR input has no provenance",
+				"skipped base commit identity check",
+				"skipped PR commit identity check",
+			} {
+				if !strings.Contains(stderr.String(), sub) {
+					t.Errorf("stderr missing %q: %s", sub, stderr.String())
+				}
+			}
+			if strings.Contains(got, "warning:") {
+				t.Errorf("report payload must not carry warnings:\n%s", got)
+			}
+		})
+	}
+}
+
+// TestDiffCommand_ExpectationFlags covers the cobra wiring of
+// --expect-base-sha/--expect-pr-sha: a malformed expectation exits 2 via
+// exitCodeError with the diagnostic on stderr and nothing on stdout — with
+// nonexistent inputs, proving flag validation precedes the file reads — a
+// module-path mismatch on valid inputs exits 2 with no payload, and matching
+// expectations exit 0 with the normal verdict payload.
+func TestDiffCommand_ExpectationFlags(t *testing.T) {
+	t.Parallel()
+
+	const (
+		baseModule = "example.com/base-module"
+		prModule   = "example.com/pr-module"
+		sameModule = "example.com/same-module"
+	)
+
+	baseFixture, prFixture := improvementFixtures()
+	mismatchBase, mismatchPR := writeGraphPair(t,
+		withGraphProvenance(baseFixture, baseModule, diffSHABase),
+		withGraphProvenance(prFixture, prModule, diffSHAPR))
+	matchBase, matchPR := writeGraphPair(t,
+		withGraphProvenance(baseFixture, sameModule, diffSHABase),
+		withGraphProvenance(prFixture, sameModule, diffSHAPR))
+	missingBase := filepath.Join(t.TempDir(), "missing-base.json")
+	missingPR := filepath.Join(t.TempDir(), "missing-pr.json")
+
+	tests := []struct {
+		name       string
+		args       []string
+		wantExit   int
+		wantStderr []string
+		notStderr  []string
+	}{
+		{
+			name:       "malformed_expectation_exits_two_before_reads",
+			args:       []string{"diff", "--json", "--expect-base-sha", "0123456", missingBase, missingPR},
+			wantExit:   2,
+			wantStderr: []string{"--expect-base-sha", "40-character lowercase hexadecimal"},
+			notStderr:  []string{"read base file", "read pr file"},
+		},
+		{
+			name:       "module_mismatch_exits_two_no_payload",
+			args:       []string{"diff", "--json", mismatchBase, mismatchPR},
+			wantExit:   2,
+			wantStderr: []string{"input identity mismatch", baseModule, prModule},
+			notStderr:  []string{"warning:"},
+		},
+		{
+			name:     "matching_expectations_exit_zero",
+			args:     []string{"diff", "--json", "--expect-base-sha", diffSHABase, "--expect-pr-sha", diffSHAPR, matchBase, matchPR},
+			wantExit: 0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := rootCmd()
+			var out, errOut bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&errOut)
+			cmd.SetArgs(tt.args)
+
+			err := cmd.Execute()
+			if tt.wantExit == 0 {
+				if err != nil {
+					t.Fatalf("Execute: unexpected error: %v\nstderr: %s", err, errOut.String())
+				}
+				var decoded decodedDiff
+				if err := json.Unmarshal(out.Bytes(), &decoded); err != nil {
+					t.Fatalf("unmarshal payload: %v\npayload: %s", err, out.String())
+				}
+				if decoded.Verdict != "APPROVE" {
+					t.Errorf("verdict: got %v, want APPROVE", decoded.Verdict)
+				}
+				if strings.Contains(errOut.String(), "warning:") {
+					t.Errorf("stderr must carry no skipped-check warnings when every check fired, got: %s", errOut.String())
+				}
+				return
+			}
+			var ece *exitCodeError
+			if !errors.As(err, &ece) {
+				t.Fatalf("error is not *exitCodeError: %T (%v)", err, err)
+			}
+			if ece.code != tt.wantExit {
+				t.Errorf("exit code: got %d, want %d", ece.code, tt.wantExit)
+			}
+			if out.Len() != 0 {
+				t.Errorf("stdout must be empty on a refusal, got %d bytes: %s", out.Len(), out.String())
+			}
+			for _, sub := range tt.wantStderr {
+				if !strings.Contains(errOut.String(), sub) {
+					t.Errorf("stderr missing %q: %s", sub, errOut.String())
+				}
+			}
+			for _, sub := range tt.notStderr {
+				if strings.Contains(errOut.String(), sub) {
+					t.Errorf("stderr must not contain %q: %s", sub, errOut.String())
+				}
+			}
+		})
+	}
+}
+
+// --- Task 2.3: committed identity fixtures ------------------------------------
+
+// diffIdentityFixtureSHA is the commit SHA both files of the `expectation`
+// fixture pair carry in provenance.input.commitSHA — a full 40-character
+// lowercase hexadecimal git commit SHA, exactly the form `git rev-parse`
+// produces and the --expect-base-sha/--expect-pr-sha flags demand. Both
+// sides of the pair pin the same value, so a single SHA exercises each
+// flag's matching-expectation path.
+const diffIdentityFixtureSHA = "42804c964033c1f854a3b78e6011ba0a866a1320"
+
+// diffIdentityFixtures lists the committed input-identity fixture pairs
+// (task 2.3) with the provenance identity values each side carries. The
+// module content of every pair is the improvementFixtures graphs, so — like
+// the golden pairs — the committed corpus and the in-code scenario tests pin
+// the same graphs; only the provenance differs:
+//
+//   - modulemismatch: same-schema pair whose provenance.input.modulePath
+//     values differ and whose inputs carry no commitSHA, so the module
+//     check is the pair's only identity datum. Diffing the pair reproduces
+//     the exit-2 input-identity refusal against committed data.
+//   - expectation: identical modulePath and identical commitSHA on both
+//     sides, so matching --expect-base-sha/--expect-pr-sha expectations
+//     (either or both) pass while the metric deltas still drive a normal
+//     APPROVE verdict.
+var diffIdentityFixtures = []struct {
+	name           string // fixture base name: testdata/diff/<name>-{base,pr}.json
+	baseModulePath string
+	prModulePath   string
+	baseCommitSHA  string // "" means provenance.input carries no commitSHA
+	prCommitSHA    string // "" means provenance.input carries no commitSHA
+	// wantVerifyErrSubs are substrings of the error metrics.VerifyInputIdentity
+	// must return when handed the pair's own commitSHAs as expectations;
+	// empty means the helper must return nil.
+	wantVerifyErrSubs []string
+}{
+	{
+		name:              "modulemismatch",
+		baseModulePath:    "github.com/zero-dot-force/vibe-check",
+		prModulePath:      "github.com/other/mod",
+		wantVerifyErrSubs: []string{"input identity mismatch", "github.com/zero-dot-force/vibe-check", "github.com/other/mod"},
+	},
+	{
+		name:           "expectation",
+		baseModulePath: "github.com/zero-dot-force/vibe-check",
+		prModulePath:   "github.com/zero-dot-force/vibe-check",
+		baseCommitSHA:  diffIdentityFixtureSHA,
+		prCommitSHA:    diffIdentityFixtureSHA,
+	},
+}
+
+// TestDiffIdentityFixtures_Contract pins the committed identity fixture
+// pairs themselves (task 2.3), mirroring TestDiffGoldenFixtures_Contract:
+// every file passes metrics.Validate — the same schema gate RunDiff
+// enforces — at schema version 1.4, carries the provenance identity values
+// the pair is named for, and produces the pure helper's expected outcome —
+// the modulemismatch pair triggers the VerifyInputIdentity refusal, the
+// expectation pair's identical commitSHAs satisfy matching expectations.
+func TestDiffIdentityFixtures_Contract(t *testing.T) {
+	t.Parallel()
+
+	for _, fx := range diffIdentityFixtures {
+		t.Run(fx.name, func(t *testing.T) {
+			t.Parallel()
+			basePath, prPath := diffFixturePair(fx.name)
+
+			var base, pr metrics.ModuleGraph
+			for _, side := range []struct {
+				label string
+				path  string
+				g     *metrics.ModuleGraph
+			}{
+				{label: "base", path: basePath, g: &base},
+				{label: "pr", path: prPath, g: &pr},
+			} {
+				data, err := os.ReadFile(side.path)
+				if err != nil {
+					t.Fatalf("read fixture %s: %v", side.path, err)
+				}
+				if err := metrics.Validate(data); err != nil {
+					t.Fatalf("fixture %s is not schema-valid: %v", side.path, err)
+				}
+				if err := json.Unmarshal(data, side.g); err != nil {
+					t.Fatalf("parse fixture %s: %v", side.path, err)
+				}
+				// Task 2.3 pins the identity pairs at the schema version that
+				// was current when they were authored; like the golden pairs
+				// (which intentionally stay at 1.3), they remain valid under
+				// metrics.Validate's backward compatibility.
+				if side.g.SchemaVersion != "1.4" {
+					t.Errorf("%s schemaVersion: got %q, want %q", side.label, side.g.SchemaVersion, "1.4")
+				}
+				if side.g.Provenance == nil {
+					t.Fatalf("%s fixture carries no provenance", side.label)
+				}
+			}
+
+			if got := base.Provenance.Input.ModulePath; got != fx.baseModulePath {
+				t.Errorf("base provenance.input.modulePath: got %q, want %q", got, fx.baseModulePath)
+			}
+			if got := pr.Provenance.Input.ModulePath; got != fx.prModulePath {
+				t.Errorf("pr provenance.input.modulePath: got %q, want %q", got, fx.prModulePath)
+			}
+			if got := base.Provenance.Input.CommitSHA; got != fx.baseCommitSHA {
+				t.Errorf("base provenance.input.commitSHA: got %q, want %q", got, fx.baseCommitSHA)
+			}
+			if got := pr.Provenance.Input.CommitSHA; got != fx.prCommitSHA {
+				t.Errorf("pr provenance.input.commitSHA: got %q, want %q", got, fx.prCommitSHA)
+			}
+
+			err := metrics.VerifyInputIdentity(&base, &pr, fx.baseCommitSHA, fx.prCommitSHA)
+			if len(fx.wantVerifyErrSubs) == 0 {
+				if err != nil {
+					t.Errorf("VerifyInputIdentity returned error, want nil for a matching identity: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("VerifyInputIdentity returned nil, want the input-identity refusal")
+			}
+			for _, sub := range fx.wantVerifyErrSubs {
+				if !strings.Contains(err.Error(), sub) {
+					t.Errorf("VerifyInputIdentity error %q does not contain %q", err.Error(), sub)
+				}
+			}
+		})
+	}
+}
+
+// TestRunDiff_IdentityFixtures exercises the committed identity pairs
+// through the full RunDiff wiring — the same reproduction a reader gets by
+// running the command against the committed files. The modulemismatch pair
+// is refused with exit 2 and no payload (the refusal precedes the
+// skip-warning derivation, so stderr carries no warnings), and the
+// expectation pair's identical commitSHAs satisfy every expectation-flag
+// combination: both flags exit 0 with the normal APPROVE verdict and no
+// warnings, while each single flag leaves the other side's commit check
+// skipped and named on standard error (the module check always fires —
+// both sides carry a modulePath).
+func TestRunDiff_IdentityFixtures(t *testing.T) {
+	t.Parallel()
+
+	t.Run("modulemismatch_refused", func(t *testing.T) {
+		t.Parallel()
+		basePath, prPath := diffFixturePair("modulemismatch")
+
+		var stdout, stderr bytes.Buffer
+		result, err := RunDiff(context.Background(), DiffOptions{
+			Stdout:     &stdout,
+			Stderr:     &stderr,
+			BasePath:   basePath,
+			PRPath:     prPath,
+			Thresholds: metrics.DefaultVerdictThresholds(),
+			JSON:       true,
+		})
+		if err == nil {
+			t.Fatal("RunDiff returned nil error, want the input-identity refusal")
+		}
+		if result.ExitCode != 2 {
+			t.Errorf("ExitCode: got %d, want 2", result.ExitCode)
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("stdout must be empty on a refusal (no payload), got %d bytes: %s", stdout.Len(), stdout.String())
+		}
+		for _, sub := range []string{
+			"verify input identity",
+			"input identity mismatch",
+			"github.com/zero-dot-force/vibe-check",
+			"github.com/other/mod",
+		} {
+			if !strings.Contains(err.Error(), sub) {
+				t.Errorf("error %q does not contain %q", err.Error(), sub)
+			}
+		}
+		if strings.Contains(stderr.String(), "warning:") {
+			t.Errorf("stderr must carry no skipped-check warnings on a refusal, got: %s", stderr.String())
+		}
+	})
+
+	t.Run("expectation_flags", func(t *testing.T) {
+		t.Parallel()
+		basePath, prPath := diffFixturePair("expectation")
+
+		tests := []struct {
+			name        string
+			expectBase  string
+			expectPR    string
+			wantWarning []string // substrings that must appear on stderr
+			notWarning  []string // substrings that must never appear on stderr
+		}{
+			{
+				name:       "both_flags_match_exit_zero_no_warnings",
+				expectBase: diffIdentityFixtureSHA,
+				expectPR:   diffIdentityFixtureSHA,
+				notWarning: []string{"warning:"},
+			},
+			{
+				name:        "base_flag_only_skips_pr_check",
+				expectBase:  diffIdentityFixtureSHA,
+				wantWarning: []string{"skipped PR commit identity check: no --expect-pr-sha expectation given"},
+				notWarning:  []string{"skipped base commit identity check", "skipped module identity check"},
+			},
+			{
+				name:        "pr_flag_only_skips_base_check",
+				expectPR:    diffIdentityFixtureSHA,
+				wantWarning: []string{"skipped base commit identity check: no --expect-base-sha expectation given"},
+				notWarning:  []string{"skipped PR commit identity check", "skipped module identity check"},
+			},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				var stdout, stderr bytes.Buffer
+				result, err := RunDiff(context.Background(), DiffOptions{
+					Stdout:        &stdout,
+					Stderr:        &stderr,
+					BasePath:      basePath,
+					PRPath:        prPath,
+					Thresholds:    metrics.DefaultVerdictThresholds(),
+					JSON:          true,
+					ExpectBaseSHA: tt.expectBase,
+					ExpectPRSHA:   tt.expectPR,
+				})
+				if err != nil {
+					t.Fatalf("RunDiff returned error: %v", err)
+				}
+				if result.ExitCode != 0 {
+					t.Errorf("ExitCode: got %d, want 0", result.ExitCode)
+				}
+				if result.Verdict != metrics.VerdictApprove {
+					t.Errorf("verdict: got %v, want %v", result.Verdict, metrics.VerdictApprove)
+				}
+				var out decodedDiff
+				if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
+					t.Fatalf("unmarshal diff json: %v\npayload: %s", err, stdout.String())
+				}
+				if out.Verdict != "APPROVE" {
+					t.Errorf("payload verdict: got %v, want APPROVE", out.Verdict)
+				}
+				if out.EntropyDirection != "improving" {
+					t.Errorf("entropyDirection: got %v, want improving", out.EntropyDirection)
+				}
+				for _, sub := range tt.wantWarning {
+					if !strings.Contains(stderr.String(), sub) {
+						t.Errorf("stderr missing %q: %s", sub, stderr.String())
+					}
+				}
+				for _, sub := range tt.notWarning {
+					if strings.Contains(stderr.String(), sub) {
+						t.Errorf("stderr must not contain %q: %s", sub, stderr.String())
+					}
+				}
+			})
+		}
+	})
 }

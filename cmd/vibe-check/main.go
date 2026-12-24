@@ -7,7 +7,7 @@
 //	vibe-check --version         Print version information
 //
 // The analyze command produces JSON output conforming to the ModuleGraph schema
-// (version 1.3) and supports CI gate flags for threshold enforcement.
+// (version 1.4) and supports CI gate flags for threshold enforcement.
 package main
 
 import (

@@ -4,13 +4,13 @@ package metrics
 // Consumers should check this value before processing to detect incompatible changes.
 // Version changes follow semantic versioning: minor versions are backward-compatible,
 // major versions may contain breaking changes.
-const SchemaVersionCurrent = "1.3"
+const SchemaVersionCurrent = "1.4"
 
 // ModuleGraph represents the complete analysis result for a project.
 // It contains all modules with their computed metrics, detected circular
 // dependencies, and any warnings produced during analysis.
 type ModuleGraph struct {
-	// SchemaVersion is the version of the output schema (e.g., "1.3").
+	// SchemaVersion is the version of the output schema (e.g., "1.4").
 	// Consumers use this to detect breaking changes in the JSON structure.
 	SchemaVersion string `json:"schemaVersion"`
 	// Language is the lowercase language identifier (e.g., "go", "python").
@@ -55,19 +55,25 @@ type Provenance struct {
 // The language adapter populates it because it is the layer that resolves the
 // input identity (the analyzed path and the resolved module path).
 //
-// CommitSHA and Branch are snapshot metadata populated by the CLI when the
-// --store flag is set. They are empty when not in a git repository or when
-// --store is not used.
+// CommitSHA and Branch are git snapshot metadata that never affect any
+// metric: the CLI populates CommitSHA whenever git metadata resolves,
+// regardless of the --store flag, while Branch is populated only when
+// --store is set. Each field is omitted from JSON (never emitted as an
+// empty string) when its value cannot be resolved.
 type ProvenanceInput struct {
 	// Path is the path to the analyzed project directory.
 	Path string `json:"path"`
 	// ModulePath is the resolved module import path (e.g., "github.com/foo/bar").
 	ModulePath string `json:"modulePath"`
 	// CommitSHA is the full git commit SHA (40 hex characters) at the time of
-	// analysis. Empty when not in a git repository or when --store is not set.
+	// analysis. Populated by the CLI whenever git metadata resolves,
+	// regardless of --store; omitted when it does not (for example, outside a
+	// git repository or on an unborn HEAD).
 	CommitSHA string `json:"commitSHA,omitempty"`
-	// Branch is the git branch name at the time of analysis. Empty when not in
-	// a git repository, on a detached HEAD, or when --store is not set.
+	// Branch is the git branch name at the time of analysis. Unlike
+	// CommitSHA, it stays --store-gated: the CLI populates it only when
+	// --store is set. Omitted when not in a git repository or on a detached
+	// HEAD.
 	Branch string `json:"branch,omitempty"`
 	// SourceTool names the external analysis tool the adapter sourced its
 	// data from (e.g., "ripwire"). Empty for adapters that compute every

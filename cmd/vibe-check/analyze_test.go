@@ -713,8 +713,8 @@ func TestRunAnalyze_JSONOutputPrettyPrinted(t *testing.T) {
 	}
 
 	// Verify expected fields are present.
-	if graph.SchemaVersion != "1.3" {
-		t.Errorf("SchemaVersion: got %q, want %q", graph.SchemaVersion, "1.3")
+	if graph.SchemaVersion != "1.4" {
+		t.Errorf("SchemaVersion: got %q, want %q", graph.SchemaVersion, "1.4")
 	}
 	if graph.Language != "go" {
 		t.Errorf("Language: got %q, want %q", graph.Language, "go")
@@ -1724,6 +1724,87 @@ func TestRunAnalyze_StoreEnrichesProvenance(t *testing.T) {
 	}
 }
 
+// TestRunAnalyze_CommitSHAWithoutStore mirrors TestRunAnalyze_StoreEnrichesProvenance
+// without --store: commitSHA is part of input identity, so it is populated
+// whenever provenance is emitted and git metadata resolves (design D5), while
+// branch stays --store-gated and remains empty.
+func TestRunAnalyze_CommitSHAWithoutStore(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("skipping integration test")
+	}
+
+	fixture := couplingFixtureDir(t)
+
+	var stdout, stderr bytes.Buffer
+	opts := AnalyzeOptions{
+		Stdout: &stdout,
+		Stderr: &stderr,
+		Path:   fixture,
+	}
+
+	result, err := RunAnalyze(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("RunAnalyze returned error: %v", err)
+	}
+	if result.Graph == nil {
+		t.Fatal("Graph is nil")
+	}
+
+	p := result.Graph.Provenance
+	if p == nil {
+		t.Fatal("Provenance is nil, want non-nil without --store")
+	}
+
+	// Verify commitSHA is populated even without --store. The coupling
+	// fixture is inside the vibe-check git repo, so it must resolve to the
+	// full SHA of the analyzed revision, which the spec scenario pins to
+	// `git rev-parse HEAD` at the analyzed path.
+	if len(p.Input.CommitSHA) != 40 {
+		t.Errorf("Provenance.Input.CommitSHA length: got %d, want 40 (got %q)", len(p.Input.CommitSHA), p.Input.CommitSHA)
+	}
+	for _, c := range p.Input.CommitSHA {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			t.Errorf("Provenance.Input.CommitSHA contains non-hex character: %q in %q", c, p.Input.CommitSHA)
+			break
+		}
+	}
+	if want := runGitCmd(fixture, "rev-parse", "HEAD"); p.Input.CommitSHA != want {
+		t.Errorf("Provenance.Input.CommitSHA: got %q, want %q (git rev-parse HEAD at the analyzed path)", p.Input.CommitSHA, want)
+	}
+
+	// branch stays --store-gated: without --store it remains empty.
+	if p.Input.Branch != "" {
+		t.Errorf("Provenance.Input.Branch: got %q, want empty (branch is --store-gated)", p.Input.Branch)
+	}
+
+	// The serialized contract: commitSHA is present in the JSON input object
+	// while the --store-gated branch key is absent (omitted, not empty).
+	input := decodeProvenanceInput(t, stdout.Bytes())
+	if _, ok := input["commitSHA"]; !ok {
+		t.Error("provenance.input.commitSHA key absent from output, want present without --store")
+	}
+	if _, ok := input["branch"]; ok {
+		t.Error("provenance.input.branch key present, want omitted (branch is --store-gated)")
+	}
+
+	// modulePath should be resolved by the adapter.
+	if p.Input.ModulePath != "example.com/coupling" {
+		t.Errorf("Provenance.Input.ModulePath: got %q, want %q", p.Input.ModulePath, "example.com/coupling")
+	}
+
+	// Standard provenance fields should still be present.
+	if p.Producer != "vibe-check" {
+		t.Errorf("Provenance.Producer: got %q, want %q", p.Producer, "vibe-check")
+	}
+	if p.Version == "" {
+		t.Error("Provenance.Version is empty")
+	}
+	if _, err := time.Parse(time.RFC3339, p.GeneratedAt); err != nil {
+		t.Errorf("Provenance.GeneratedAt is not RFC3339: %v", err)
+	}
+}
+
 func TestRunAnalyze_NoProvenanceTakesPrecedenceOverStore(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
@@ -1762,17 +1843,8 @@ func TestRunAnalyze_StoreWithoutGitRepo(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 
-	// Create a temp directory with a valid go.mod but NOT a git repo.
-	dir := t.TempDir()
-	goMod := filepath.Join(dir, "go.mod")
-	if err := os.WriteFile(goMod, []byte("module example.com/nogit\n\ngo 1.21\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// Create a minimal Go file so the adapter can analyze something.
-	mainGo := filepath.Join(dir, "main.go")
-	if err := os.WriteFile(mainGo, []byte("package main\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// Create a temp Go module that is NOT inside a git repository.
+	dir := tempGoModule(t)
 
 	var stdout, stderr bytes.Buffer
 	opts := AnalyzeOptions{
@@ -1806,6 +1878,145 @@ func TestRunAnalyze_StoreWithoutGitRepo(t *testing.T) {
 	// modulePath should still be resolved from go.mod by the adapter.
 	if p.Input.ModulePath != "example.com/nogit" {
 		t.Errorf("Provenance.Input.ModulePath: got %q, want %q", p.Input.ModulePath, "example.com/nogit")
+	}
+}
+
+// tempGoModule creates a t.TempDir containing a minimal Go module (go.mod
+// plus one package file) whose module path is example.com/nogit. The
+// directory is not a git repository, so git metadata resolution fails while
+// Go analysis succeeds; tests that need a repository git-init the returned
+// directory afterwards.
+func tempGoModule(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	goMod := filepath.Join(dir, "go.mod")
+	if err := os.WriteFile(goMod, []byte("module example.com/nogit\n\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatalf("write go.mod: %v", err)
+	}
+	mainGo := filepath.Join(dir, "main.go")
+	if err := os.WriteFile(mainGo, []byte("package main\n"), 0o644); err != nil {
+		t.Fatalf("write main.go: %v", err)
+	}
+	return dir
+}
+
+// decodeProvenanceInput unmarshals a ModuleGraph JSON payload and returns the
+// serialized provenance.input object as a generic map. Assertions on committed
+// output use the decoded map (not the Go model) because the
+// omitted-when-unknown contract for commitSHA and branch is about serialized
+// keys: the keys must be absent, never present with empty-string values.
+func decodeProvenanceInput(t *testing.T, data []byte) map[string]any {
+	t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("unmarshal output JSON: %v", err)
+	}
+	provAny, ok := doc["provenance"]
+	if !ok {
+		t.Fatal("provenance key absent from output, want present")
+	}
+	prov, ok := provAny.(map[string]any)
+	if !ok {
+		t.Fatalf("provenance is not a JSON object: %T", provAny)
+	}
+	inputAny, ok := prov["input"]
+	if !ok {
+		t.Fatal("provenance.input key absent from output, want present")
+	}
+	input, ok := inputAny.(map[string]any)
+	if !ok {
+		t.Fatalf("provenance.input is not a JSON object: %T", inputAny)
+	}
+	return input
+}
+
+// TestRunAnalyze_DegenerateGitStateOmitsCommitSHA covers the
+// provenance-metadata capability's omitted-when-unknown contract for
+// degenerate git states: a directory that is not a git repository and a
+// freshly git init-ed repository whose HEAD is unborn both omit
+// provenance.input.commitSHA while the analysis otherwise succeeds. The
+// --store variant of the non-repository case supersedes the snapshot-storage
+// capability's stale empty-string scenario: branch is --store-gated and
+// equally unresolvable, so the serialized provenance.input object contains
+// neither the commitSHA key nor the branch key: omitted, never present with
+// empty-string values.
+func TestRunAnalyze_DegenerateGitStateOmitsCommitSHA(t *testing.T) {
+	// Not parallel: the unborn_head case shells out to git init, matching the
+	// TestResolveGitMetadata_DetachedHead precedent for git-creating tests.
+	if testing.Short() {
+		t.Skip("skipping integration test")
+	}
+
+	tests := []struct {
+		name    string
+		store   bool
+		gitInit bool
+	}{
+		{name: "not_a_git_repository", store: false, gitInit: false},
+		{name: "unborn_head", store: false, gitInit: true},
+		{name: "not_a_git_repository_with_store", store: true, gitInit: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := tempGoModule(t)
+			if tt.gitInit {
+				// A freshly git init-ed directory has no commits: HEAD points
+				// at an unborn branch, so `git rev-parse HEAD` fails and the
+				// commitSHA must be omitted. The command runs with cmd.Dir
+				// pinned to the temp directory, so it cannot touch or depend
+				// on the outer test repository's state.
+				cmd := exec.Command("git", "init")
+				cmd.Dir = dir
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("git init: %v\n%s", err, out)
+				}
+			}
+
+			var stdout, stderr bytes.Buffer
+			opts := AnalyzeOptions{
+				Stdout: &stdout,
+				Stderr: &stderr,
+				Path:   dir,
+				Store:  tt.store,
+			}
+
+			result, err := RunAnalyze(context.Background(), opts)
+			if err != nil {
+				t.Fatalf("RunAnalyze returned error: %v", err)
+			}
+			if result.Graph == nil {
+				t.Fatal("Graph is nil")
+			}
+			// The analysis otherwise succeeds in every degenerate git state:
+			// degraded git identity never aborts the run.
+			if result.ExitCode != 0 {
+				t.Errorf("ExitCode: got %d, want 0\nstderr: %s", result.ExitCode, stderr.String())
+			}
+
+			// The graph must remain schema-valid with the keys omitted.
+			if err := metrics.Validate(stdout.Bytes()); err != nil {
+				t.Errorf("JSON output failed schema validation: %v", err)
+			}
+
+			// Assert on the decoded JSON, not the Go model: commitSHA must be
+			// absent from provenance.input (never an empty string). branch is
+			// absent in the non-store cases because it is --store-gated, and
+			// in the store case because it cannot be resolved outside a git
+			// repository.
+			input := decodeProvenanceInput(t, stdout.Bytes())
+			if _, ok := input["commitSHA"]; ok {
+				t.Error("provenance.input.commitSHA key present, want omitted (never an empty string)")
+			}
+			if _, ok := input["branch"]; ok {
+				t.Error("provenance.input.branch key present, want omitted (never an empty string)")
+			}
+			// modulePath is a required provenance field and stays populated:
+			// the degenerate git state degrades identity, not the analysis.
+			if got, want := input["modulePath"], "example.com/nogit"; got != want {
+				t.Errorf("provenance.input.modulePath: got %v, want %q", got, want)
+			}
+		})
 	}
 }
 

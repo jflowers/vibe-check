@@ -66,6 +66,12 @@ func TestEmbeddedAsset_DivisorEntropyContract(t *testing.T) {
 	if !denyCatchAll {
 		t.Errorf(`bash catch-all "*" must map to "deny"`)
 	}
+	// Bash allowlist: exactly 11 entries + catch-all deny. The seven git
+	// entries and two vibe-check commands cover the delta workflow; mktemp
+	// creates the per-run workspace and rm removes it. The mktemp entry is
+	// an exact literal and the rm entry carries exactly ten `?`, so any
+	// added, removed, or altered entry (including wildcard-form drift such
+	// as `mktemp *` or a nine-`?` rm) fails this set-equality.
 	want := []string{
 		"git merge-base *",
 		"git rev-parse *",
@@ -76,6 +82,8 @@ func TestEmbeddedAsset_DivisorEntropyContract(t *testing.T) {
 		"git check-ref-format *",
 		"vibe-check analyze *",
 		"vibe-check diff *",
+		"mktemp -d /tmp/vibe-entropy.XXXXXXXXXX",
+		"rm -rf /tmp/vibe-entropy.??????????",
 	}
 	if len(allow) != len(want) {
 		t.Errorf("bash allow count: got %d %v, want %d", len(allow), allow, len(want))
@@ -90,6 +98,56 @@ func TestEmbeddedAsset_DivisorEntropyContract(t *testing.T) {
 	for k := range allow {
 		if !wantSet[k] {
 			t.Errorf("bash allowlist has unexpected extra entry %q", k)
+		}
+	}
+}
+
+// TestEmbeddedAsset_DivisorEntropyWorkspaceIsolation pins the per-run
+// workspace-isolation contract of the embedded divisor-entropy.md body: the
+// exact mktemp workspace-creation instruction (which must appear outside the
+// frontmatter allowlist too, because the delta workflow step uses it), the
+// workspace-path validation regex, the identity expectations riding the
+// vibe-check diff invocation, and the absence of bare/fixed-path output
+// guidance.
+func TestEmbeddedAsset_DivisorEntropyWorkspaceIsolation(t *testing.T) {
+	t.Parallel()
+	data, err := fs.ReadFile(agentAssetsFS, embeddedAgentAssetPath)
+	if err != nil {
+		t.Fatalf("read embedded asset: %v", err)
+	}
+	content := string(data)
+	body, ok := frontmatterBody(content)
+	if !ok {
+		t.Fatal("asset has no frontmatter closing --- delimiter; cannot assert the body contract")
+	}
+
+	// Required body instructions.
+	for _, needle := range []string{
+		// Per-Run Workspace Isolation: step 3 of the delta workflow creates
+		// the workspace with the exact allowlisted command.
+		"mktemp -d /tmp/vibe-entropy.XXXXXXXXXX",
+		// Workspace Path Validation: the captured path is checked against
+		// this exact pattern before any use.
+		`^/tmp/vibe-entropy\.[A-Za-z0-9]{10}$`,
+		// Structural Delta Computation: the diff invocation passes the
+		// resolved SHAs so diff itself refuses stale graphs.
+		"--expect-base-sha",
+		"--expect-pr-sha",
+	} {
+		if !strings.Contains(body, needle) {
+			t.Errorf("asset body missing required instruction %q", needle)
+		}
+	}
+
+	// Forbidden bare/fixed-path output guidance: both --output targets must
+	// live inside the per-run workspace, never at a bare /tmp path.
+	for _, forbidden := range []string{
+		"--output /tmp/",
+		"/tmp/base.json",
+		"/tmp/pr.json",
+	} {
+		if strings.Contains(body, forbidden) {
+			t.Errorf("asset body contains bare/fixed-path output guidance %q; analyze outputs must target the per-run workspace", forbidden)
 		}
 	}
 }
@@ -252,6 +310,22 @@ func frontmatterDescription(content string) string {
 		}
 	}
 	return ""
+}
+
+// frontmatterBody returns the content after the YAML frontmatter's closing
+// "---" delimiter, and whether that delimiter was found. Stdlib scanning
+// only; no YAML dependency.
+func frontmatterBody(content string) (string, bool) {
+	lines := strings.Split(content, "\n")
+	if strings.TrimSpace(lines[0]) != "---" {
+		return "", false
+	}
+	for i := 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "---" {
+			return strings.Join(lines[i+1:], "\n"), true
+		}
+	}
+	return "", false
 }
 
 // bashPermissions extracts the permission.bash block from the frontmatter,

@@ -222,6 +222,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   already existed in the code, so a `diff` whose base predates this change
   can report it as new.
   Spec: `openspec/changes/archive/2026-11-24-relative-import-edges/specs/relative-import-edges/spec.md`
+- The `divisor-entropy` agent can no longer report a verdict for the wrong
+  PR (#194). Its delta workflow creates a fresh, uniquely-named workspace
+  per run (`mktemp -d /tmp/vibe-entropy.XXXXXXXXXX`, the captured path
+  validated against `^/tmp/vibe-entropy\.[A-Za-z0-9]{10}$` before use),
+  places the base worktree and both analyze `--output` files inside it,
+  and always removes worktree then workspace — success, degraded, or
+  failure — so concurrent reviews never share output files; the bash
+  allowlist grows from nine to eleven entries (the two workspace
+  commands). The agent stops before `vibe-check diff` when either
+  `vibe-check analyze` exits with a code other than 0 or 1 — exit 1
+  (threshold violations, graph still written) proceeds — so a delta is
+  never computed over missing or stale files. The agent passes its
+  resolved base and PR SHAs to `vibe-check diff`'s new `--expect-base-sha` /
+  `--expect-pr-sha` flags, which pin each input's
+  `provenance.input.commitSHA` — a missing or unequal SHA exits `2` with
+  no payload, so the tool itself refuses graphs that were not produced
+  from those commits. `vibe-check diff` also refuses two graphs that
+  provably describe different modules (both inputs carry
+  `provenance.input.modulePath` and the values differ). Each expectation
+  must be a full 40-character lowercase hex SHA, validated before either
+  input file is read (abbreviated values are rejected, never
+  canonicalized). When a check cannot fire (an input omits provenance, or
+  a side carries no expectation), diff names the skipped check in a
+  standard-error warning that never enters the report.
+  `vibe-check analyze` now populates `commitSHA` whenever the analyzed
+  path is a git repository, regardless of `--store` (which remains what
+  adds `branch`); outside a repository or on an unborn HEAD the field is
+  omitted, never an empty string. The ModuleGraph schema is bumped to
+  `1.4` (additive; the validator accepts `1.0` through `1.4`), and
+  `provenance.input` now declares its optional `commitSHA`, `branch`,
+  `sourceTool`, `sourceToolVersion`, and `sourceToolCommit` string
+  properties.
+  Spec: `openspec/changes/entropy-diff-session-isolation/`
 
 ## [0.3.0] - 2026-10-28
 
