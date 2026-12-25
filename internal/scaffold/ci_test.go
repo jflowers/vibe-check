@@ -478,6 +478,36 @@ func TestRun_CIWithGoModOmitsManifestNotice(t *testing.T) {
 	}
 }
 
+// TestRun_CIWithPythonOrTypeScriptManifestOmitsManifestNotice covers #209:
+// each Python or TypeScript marker analyze detects first is a known
+// manifest, so the gate analyzes it and init doesn't warn.
+func TestRun_CIWithPythonOrTypeScriptManifestOmitsManifestNotice(t *testing.T) {
+	t.Parallel()
+
+	for _, manifest := range []string{"pyproject.toml", "setup.py", "setup.cfg", "tsconfig.json"} {
+		t.Run(manifest, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, manifest), nil, 0o644); err != nil {
+				t.Fatalf("write %s: %v", manifest, err)
+			}
+			res, err := Run(Options{
+				TargetDir:   dir,
+				CI:          true,
+				VibeVersion: testReleaseTag,
+				VibeCommit:  testReleaseCommit,
+			})
+			if err != nil {
+				t.Fatalf("Run with CI (%s present): %v", manifest, err)
+			}
+			if slices.Contains(res.Notices, noManifestNotice) {
+				t.Errorf("Notices must omit the no-manifest notice when %s exists; got %v", manifest, res.Notices)
+			}
+		})
+	}
+}
+
 // TestRun_PlainInitWritesNoGithubTree guards design D1 at the scaffold
 // layer: without CI, Run creates nothing under .github/.
 func TestRun_PlainInitWritesNoGithubTree(t *testing.T) {

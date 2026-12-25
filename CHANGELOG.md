@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The reusable structural gate analyzes Python and TypeScript projects (#209).
+  It works out the caller's language as `analyze` does (or takes a new
+  `language` input), installs the pinned ripwire release, checked against its
+  `.sha256`, for Python and TypeScript (new `ripwire-version` input, default
+  `0.7.0`), and sets up Go only for a Go module. `vibe-check init --ci` no
+  longer warns a repository whose root has a `pyproject.toml`, `setup.py`,
+  `setup.cfg` or `tsconfig.json`, and vibe-check's CI dogfoods the gate on its
+  Python fixture.
+
 ### Fixed
 
 - `go install` of a vibe-check release tag can no longer build a binary too

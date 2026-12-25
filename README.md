@@ -421,7 +421,8 @@ released vibe-check binary (checksum-verified against the release's `checksums.t
 your PR head and base revisions itself, analyzes both, and fails the job on a `REQUEST_CHANGES`
 verdict from `diff --gate` under the protected thresholds. The markdown diff report is appended
 to the job step summary even when the gate fails, and the gate job runs on `ubuntu-latest`, so
-the analyzed module must build on linux/amd64. As with the self-gate, this gate is advisory
+a Go module must build on linux/amd64. Python and TypeScript projects are gated the same way:
+see [Python and TypeScript callers](#python-and-typescript-callers). As with the self-gate, this gate is advisory
 until a repository admin enables branch protection and marks the gate's check (`Structural
 Gate`) required — it fails the check but does not by itself block a merge.
 
@@ -461,9 +462,11 @@ jobs:
 | Input | Type | Default | Effect |
 |-------|------|---------|--------|
 | `version` | string | `latest` | vibe-check release tag to install. `latest` resolves the newest published release; an explicit tag (for example `v0.2.0`) gives reproducible gates. A nonexistent tag fails the job before any analysis runs. |
-| `path` | string | `.` | Go module directory to analyze, relative to the repository root — `.` for a root module, or a subdirectory such as `services/api` in a monorepo. The same subpath under the base checkout is analyzed for the base snapshot. |
+| `path` | string | `.` | Module or project directory to analyze, relative to the repository root — `.` for a root module, or a subdirectory such as `services/api` in a monorepo. The same subpath under the base checkout is analyzed for the base snapshot. |
 | `timeout` | string | `5m` | Per-analysis timeout (Go duration string) forwarded to `vibe-check analyze` for both the head and base snapshots. |
-| `go-version-file` | string | `go.mod` | Path to the caller's `go.mod` (or `go.work`), relative to the head-checkout root, whose Go version `actions/setup-go` installs. Must select the same module `path` points at — see the coupling note below. |
+| `go-version-file` | string | `go.mod` | Path to the caller's `go.mod` (or `go.work`), relative to the head-checkout root, whose Go version `actions/setup-go` installs. Must select the same module `path` points at — see the coupling note below. Used only for a Go module. |
+| `language` | string | `auto` | The language analyzed. `auto` works it out from `path` the way `analyze` does; `go`, `python` or `typescript` names it. Any other value fails the job before analysis. |
+| `ripwire-version` | string | `0.7.0` | ripwire release installed for a Python or TypeScript project. It must be the version the installed vibe-check release accepts (`0.7.0` for every release through `v0.5.0`), or `analyze` exits `2`. |
 | `max-instability-delta` | string | unset | Optional tighten-only instability-delta threshold forwarded to `diff --gate` as `--max-instability-delta`. Unset keeps the protected default (`0.15`); a looser value is rejected by the CLI with exit `2`. |
 | `max-distance-delta` | string | unset | Optional tighten-only distance-delta threshold forwarded to `diff --gate` as `--max-distance-delta`. Unset keeps the protected default (`0.20`); a looser value is rejected by the CLI with exit `2`. |
 | `max-lcom-delta` | string | unset | Optional tighten-only LCOM-delta threshold forwarded to `diff --gate` as `--max-lcom-delta`. Unset keeps the protected default (`2`); a looser value is rejected by the CLI with exit `2`. |
@@ -502,6 +505,30 @@ The gate resolves its base revision from the caller's `pull_request` event conte
 context is empty on those events: the base checkout falls back to the event SHA, base equals
 head, the delta is zero, and the gate passes vacuously — a green check that proves nothing. A
 workflow that triggers only on `pull_request` does not need the guard.
+
+### Python and TypeScript callers
+
+The gate works out the language under `path` the way `analyze` does: `go.mod` first, then
+`pyproject.toml`, `setup.py` or `setup.cfg` (Python), then `tsconfig.json` (TypeScript), then a
+count of `.py` against `.ts`/`.tsx` files, with a tie going to Go. Pass `language` to name it
+instead. A Go module gets `actions/setup-go`. A Python or TypeScript project gets no Go
+toolchain; the gate installs the pinned [ripwire](https://github.com/redhat-et/ripwire)
+release instead, checked against that release's `.sha256` before it is unpacked, because
+`analyze` needs ripwire on `PATH` for those languages. The caller is the same one-job workflow
+`vibe-check init --ci` writes, with no extra inputs:
+
+```yaml
+jobs:
+  structural-gate:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    uses: zero-dot-force/vibe-check/.github/workflows/reusable_structural_gate.yml@<commit-sha>
+    with:
+      version: v0.5.0
+```
+
+Python and TypeScript analysis parses the code; it doesn't build or run it.
 
 ### `path` / `go-version-file` coupling
 

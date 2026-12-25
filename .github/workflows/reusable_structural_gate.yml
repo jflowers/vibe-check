@@ -1,7 +1,7 @@
 # Reusable Structural Gate — Design Quality Regression
 # ====================================================
-# Purpose (CI-011): a reusable design-quality regression gate for Go
-# repositories. Any repository consumes it via a SHA-pinned `uses:` reference
+# Purpose (CI-011): a reusable design-quality regression gate for Go,
+# Python and TypeScript repositories. Any repository consumes it via a SHA-pinned `uses:` reference
 # and gets vibe-check's structural gate on its pull requests without building
 # vibe-check from source.
 #
@@ -13,9 +13,16 @@
 # default; the three max-*-delta inputs are tighten-only overrides), and
 # appends the `diff --markdown` report to the job step summary.
 #
+# Languages (#209): the gate works out the caller's language as `analyze`
+# does (go.mod, then pyproject.toml/setup.py/setup.cfg, then tsconfig.json,
+# then a .py vs .ts/.tsx file count), or takes it from the `language` input.
+# A Go module gets actions/setup-go; a Python or TypeScript project gets the
+# pinned ripwire release instead (checksum-verified against its .sha256),
+# which `analyze` requires on PATH for those languages.
+#
 # Trust model (design.md D6): the gate itself runs only the released,
-# checksum-verified binary — trusted code. `vibe-check analyze` compiles the
-# caller's target module, which is the same trust posture as running Go
+# checksum-verified vibe-check and ripwire binaries — trusted code. For a Go
+# module, `vibe-check analyze` compiles the caller's target module, which is the same trust posture as running Go
 # tests on a fork PR in the caller's own CI; there is deliberately no fork
 # guard (callers who want one can add their own job-level `if:`). No secrets
 # are required or read, so fork PRs work with zero configuration. Both
@@ -61,9 +68,19 @@ on:
         default: "5m"
         type: string
       go-version-file:
-        description: "Path to the caller's go.mod, relative to the head checkout root, whose Go version actions/setup-go installs. analyze forces GOTOOLCHAIN=local, so the installed toolchain must satisfy the caller's module."
+        description: "Path to the caller's go.mod, relative to the head checkout root, whose Go version actions/setup-go installs. analyze forces GOTOOLCHAIN=local, so the installed toolchain must satisfy the caller's module. Used only for a Go module."
         required: false
         default: "go.mod"
+        type: string
+      language:
+        description: "The language analyzed: 'auto' (the default) works it out from the head checkout's `path` the way vibe-check analyze does; 'go', 'python' or 'typescript' names it. Go gets actions/setup-go; Python and TypeScript get ripwire."
+        required: false
+        default: "auto"
+        type: string
+      ripwire-version:
+        description: "ripwire release installed for a Python or TypeScript project. It must be the version the installed vibe-check release accepts (0.7.0 through v0.5.0), or analyze refuses it."
+        required: false
+        default: "0.7.0"
         type: string
       max-instability-delta:
         description: "Optional tighten-only instability-delta threshold forwarded to diff --gate as --max-instability-delta. Unset keeps the protected default (0.15); a looser value is rejected by the CLI with exit 2 rather than weakening the gate."
@@ -183,6 +200,52 @@ jobs:
           path: base
           persist-credentials: false
 
+      # Language (#209): the same decision order as `analyze`'s
+      # detectLanguage (cmd/vibe-check/detect.go), over the head checkout's
+      # `path`: markers at its top first, then a recursive file count, a tie
+      # going to Go. Only the setup steps below read it; `analyze` still
+      # detects the language itself.
+      - name: Language
+        id: language
+        env:
+          LANGUAGE: ${{ inputs.language }}
+          MODULE_PATH: ${{ inputs.path }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          lang=$LANGUAGE
+          case "$lang" in
+            go | python | typescript) ;;
+            auto)
+              if [ -f "$MODULE_PATH/go.mod" ]; then
+                lang=go
+              elif [ -f "$MODULE_PATH/pyproject.toml" ] || [ -f "$MODULE_PATH/setup.py" ] || [ -f "$MODULE_PATH/setup.cfg" ]; then
+                lang=python
+              elif [ -f "$MODULE_PATH/tsconfig.json" ]; then
+                lang=typescript
+              else
+                # Unreadable subtrees are skipped, as detectLanguage skips
+                # them: find's own failure doesn't end the step.
+                py=$( (find "$MODULE_PATH" -type f -iname '*.py' 2>/dev/null || true) | wc -l)
+                ts=$( (find "$MODULE_PATH" -type f \( -iname '*.ts' -o -iname '*.tsx' \) 2>/dev/null || true) | wc -l)
+                if [ "$ts" -gt "$py" ]; then
+                  lang=typescript
+                elif [ "$py" -gt "$ts" ]; then
+                  lang=python
+                else
+                  lang=go
+                fi
+              fi
+              ;;
+            *)
+              echo "::error::language is '$lang', not auto, go, python or typescript"
+              exit 2
+              ;;
+          esac
+          echo "Analyzing $MODULE_PATH as $lang"
+          echo "language=$lang" >> "$GITHUB_OUTPUT"
+
       # Setup Go (task 1.3, design D5): analyze forces GOTOOLCHAIN=local —
       # it never downloads a toolchain named by the caller's go.mod — so a
       # satisfying toolchain must be installed first. go-version-file reads
@@ -195,9 +258,41 @@ jobs:
       # action input, not into a run: script — the header's input-injection
       # rule (env-only routing in run:) does not apply to action inputs.
       - name: Set up Go
+        if: steps.language.outputs.language == 'go'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ${{ inputs.go-version-file }}
+
+      # Install ripwire (#209): Python and TypeScript analysis needs ripwire
+      # on PATH, at exactly the version the vibe-check release pins (analyze
+      # refuses any other and exits 2). Same posture as the vibe-check
+      # install: a release asset under RUNNER_TEMP, checked against the
+      # release's own .sha256 before it is unpacked, fail-closed.
+      - name: Install ripwire
+        if: steps.language.outputs.language != 'go'
+        env:
+          RIPWIRE_VERSION: ${{ inputs.ripwire-version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          name="ripwire-${RIPWIRE_VERSION}-linux-x64"
+          download_base="https://github.com/redhat-et/ripwire/releases/download/v${RIPWIRE_VERSION}"
+
+          install_dir="$RUNNER_TEMP/ripwire"
+          mkdir -p "$install_dir"
+          cd "$install_dir"
+
+          curl -fsSLO "$download_base/$name.tar.gz"
+          curl -fsSLO "$download_base/$name.tar.gz.sha256"
+
+          # The .sha256 names exactly this asset; an empty or foreign one
+          # fails the pipeline rather than checking nothing.
+          grep "  $name.tar.gz$" "$name.tar.gz.sha256" | sha256sum --check -
+
+          tar -xzf "$name.tar.gz"
+          "$install_dir/$name/ripwire" --version
+          echo "$install_dir/$name" >> "$GITHUB_PATH"
 
       # Analyze head (task 1.4, design D11): snapshot the caller's PR head
       # into head.json at the workspace root. No threshold flags are passed

@@ -105,6 +105,18 @@ jobs:
     # defaults, and inputs the callee does not declare fail only at dispatch.
     uses: ./.github/workflows/reusable_structural_gate.yml
 
+  # The same consumer path on the Python fixture (#209): the gate detects
+  # Python from its pyproject.toml, installs ripwire instead of Go, and gates
+  # the fixture's head against its base. Advisory, like the Go dogfood.
+  structural-gate-dogfood-python:
+    needs: scope
+    if: github.event_name == 'pull_request' && needs.scope.outputs.code == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/reusable_structural_gate.yml
+    with:
+      path: internal/ripwireadapter/testdata/python
+
   # Required check. Passes only when scope succeeded and test and lint ran
   # and passed (code PRs, pushes) or were skipped (chore PRs). A failed
   # scope job would otherwise skip them, and a skipped job counts as

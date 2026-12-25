@@ -40,20 +40,25 @@ const (
 )
 
 // manifestAdapters maps target-root manifest filenames to the language whose
-// adapter the reusable structural gate currently runs. Detection is a seam
-// (design D8): adding Python or TypeScript support extends this table and
-// the no-manifest notice, not the deployment code.
+// adapter the reusable structural gate runs: the markers analyze's
+// detectLanguage checks first (#209). Detection is a seam (design D8): a
+// new language extends this table and the no-manifest notice, not the
+// deployment code.
 var manifestAdapters = []struct {
 	manifest string
 	language string
 }{
 	{manifest: "go.mod", language: "Go"},
+	{manifest: "pyproject.toml", language: "Python"},
+	{manifest: "setup.py", language: "Python"},
+	{manifest: "setup.cfg", language: "Python"},
+	{manifest: "tsconfig.json", language: "TypeScript"},
 }
 
 // noManifestNotice is appended to Result.Notices when Options.CI is set and
 // no known language manifest exists at the target root (design D8). The
 // caller workflow is still emitted — the notice is advisory.
-const noManifestNotice = "no Go module manifest (go.mod) at target root — the reusable gate currently analyzes Go modules; Python/TypeScript adapters will reuse this same caller workflow."
+const noManifestNotice = "no language manifest (go.mod, pyproject.toml, setup.py, setup.cfg or tsconfig.json) at target root — the reusable gate falls back to counting .py and .ts/.tsx files, and treats a tree with neither as Go."
 
 // ValidateReleaseTag checks that tag is a v-prefixed semantic version at or
 // above minReleaseTag — the floor a scaffolded caller may pin (design D6,
