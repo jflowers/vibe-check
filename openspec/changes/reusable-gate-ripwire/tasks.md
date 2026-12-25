@@ -3,7 +3,8 @@
 ## 1. Reusable gate
 
 - [x] 1.1 Add the `language` and `ripwire-version` inputs and the Language step (design D1). Verify: `actionlint` passes, and the step's script, run locally, picks go for the repo root, python for the Python fixture and a `pyproject.toml` project, typescript for the TypeScript fixture and a markerless tree with more `.ts`/`.tsx` than `.py`, go for an empty tree, and exits 2 for `language: rust`.
-- [x] 1.2 Run `actions/setup-go` only for Go, and add the Install ripwire step for Python and TypeScript (design D2). Verify: `actionlint` passes; the header documents languages and the trust model (D3).
+- [x] 1.2 Run `actions/setup-go` only for Go, and provide ripwire for Python and TypeScript (design D2). Verify: `actionlint` passes; the header documents languages and the trust model (D3).
+- [x] 1.3 Build ripwire from its tag and cache it, since the Linux release assets are stamped `-dev` (redhat-et/ripwire#1110). Verify: a local build of `v0.7.0` reports `ripwire 0.7.0 … built_from=5a3df049e`; on this PR the Python dogfood builds it, `analyze` accepts it and the gate passes.
 
 ## 2. init --ci
 

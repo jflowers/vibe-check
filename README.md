@@ -466,7 +466,7 @@ jobs:
 | `timeout` | string | `5m` | Per-analysis timeout (Go duration string) forwarded to `vibe-check analyze` for both the head and base snapshots. |
 | `go-version-file` | string | `go.mod` | Path to the caller's `go.mod` (or `go.work`), relative to the head-checkout root, whose Go version `actions/setup-go` installs. Must select the same module `path` points at — see the coupling note below. Used only for a Go module. |
 | `language` | string | `auto` | The language analyzed. `auto` works it out from `path` the way `analyze` does; `go`, `python` or `typescript` names it. Any other value fails the job before analysis. |
-| `ripwire-version` | string | `0.7.0` | ripwire release installed for a Python or TypeScript project. It must be the version the installed vibe-check release accepts (`0.7.0` for every release through `v0.5.0`), or `analyze` exits `2`. |
+| `ripwire-version` | string | `0.7.0` | ripwire release built (from its tag, then cached) for a Python or TypeScript project. It must be the version the installed vibe-check release accepts (`0.7.0` for every release through `v0.5.0`), or `analyze` exits `2`. |
 | `max-instability-delta` | string | unset | Optional tighten-only instability-delta threshold forwarded to `diff --gate` as `--max-instability-delta`. Unset keeps the protected default (`0.15`); a looser value is rejected by the CLI with exit `2`. |
 | `max-distance-delta` | string | unset | Optional tighten-only distance-delta threshold forwarded to `diff --gate` as `--max-distance-delta`. Unset keeps the protected default (`0.20`); a looser value is rejected by the CLI with exit `2`. |
 | `max-lcom-delta` | string | unset | Optional tighten-only LCOM-delta threshold forwarded to `diff --gate` as `--max-lcom-delta`. Unset keeps the protected default (`2`); a looser value is rejected by the CLI with exit `2`. |
@@ -512,9 +512,12 @@ The gate works out the language under `path` the way `analyze` does: `go.mod` fi
 `pyproject.toml`, `setup.py` or `setup.cfg` (Python), then `tsconfig.json` (TypeScript), then a
 count of `.py` against `.ts`/`.tsx` files, with a tie going to Go. Pass `language` to name it
 instead. A Go module gets `actions/setup-go`. A Python or TypeScript project gets no Go
-toolchain; the gate installs the pinned [ripwire](https://github.com/redhat-et/ripwire)
-release instead, checked against that release's `.sha256` before it is unpacked, because
-`analyze` needs ripwire on `PATH` for those languages. The caller is the same one-job workflow
+toolchain; the gate provides the pinned [ripwire](https://github.com/redhat-et/ripwire)
+release instead, because `analyze` needs ripwire on `PATH` for those languages. ripwire's Linux
+release binaries are stamped as development builds (redhat-et/ripwire#1110), which `analyze`
+refuses, so the gate builds the release tag from a git clone and caches the binary per ripwire
+version and runner: a repository's first Python or TypeScript run spends a few minutes on the
+build, and later runs restore it. The caller is the same one-job workflow
 `vibe-check init --ci` writes, with no extra inputs:
 
 ```yaml

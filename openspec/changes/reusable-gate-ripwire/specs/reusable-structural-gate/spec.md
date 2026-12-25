@@ -18,12 +18,17 @@ The workflow SHALL decide the analyzed language before provisioning anything: fr
 
 ### Requirement: ripwire provisioning for Python and TypeScript
 
-For a Python or TypeScript project the workflow SHALL install the ripwire release named by a `ripwire-version` input (default `0.7.0`) from its GitHub release, verify the asset against that release's `.sha256` before unpacking it, and put the binary on `PATH`; it SHALL NOT install ripwire for a Go module.
+For a Python or TypeScript project the workflow SHALL put on `PATH` a ripwire binary of the release named by a `ripwire-version` input (default `0.7.0`), stamped as that release: restored from the Actions cache, or else built from the release's git tag and cached only once its `--version` line names the release. It SHALL NOT provide ripwire for a Go module.
 
-#### Scenario: Checksum mismatch fails the job
+#### Scenario: Build not stamped as the release
 
-- **WHEN** the downloaded ripwire asset doesn't match its `.sha256`, or the `.sha256` doesn't name it
-- **THEN** the job fails before any analysis runs
+- **WHEN** the build of the tag reports a `--version` line other than `ripwire <version> (…`
+- **THEN** the job fails before any analysis runs, and nothing is cached
+
+#### Scenario: Cached build reused
+
+- **WHEN** an earlier run on the same runner OS and arch built the same ripwire version
+- **THEN** the gate restores that binary and doesn't build ripwire again
 
 #### Scenario: Python caller analyzed
 

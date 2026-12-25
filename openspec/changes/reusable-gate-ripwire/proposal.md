@@ -17,11 +17,12 @@ language adapters will reuse the same caller workflow" (issue #209).
   `.ts`/`.tsx` count, a tie going to Go), or takes it from a new `language`
   input (`auto`, `go`, `python`, `typescript`; anything else fails the job).
 - **Go only for Go**: `actions/setup-go` runs only for a Go module.
-- **ripwire for Python and TypeScript**: a new step installs the ripwire
+- **ripwire for Python and TypeScript**: new steps provide the ripwire
   release named by a new `ripwire-version` input (default `0.7.0`, the version
-  every vibe-check release through v0.5.0 accepts) from its GitHub release,
-  checks it against the release's `.sha256` before unpacking, and puts it on
-  `PATH`.
+  every vibe-check release through v0.5.0 accepts): restored from the Actions
+  cache, or built from the release tag on a miss, and put on `PATH`. The
+  Linux release assets can't be used: they are stamped `X.Y.Z-dev`,
+  `built_from=unknown` (redhat-et/ripwire#1110), which `analyze` refuses.
 - **`init --ci` notice**: `pyproject.toml`, `setup.py`, `setup.cfg` and
   `tsconfig.json` join `go.mod` as known manifests, and the no-manifest notice
   no longer says the gate only analyzes Go.

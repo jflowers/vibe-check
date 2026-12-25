@@ -14,26 +14,38 @@ fails visibly (no toolchain, or no ripwire): the gate never passes on a wrong
 guess. A `language` input overrides detection for the rare tree where the
 guess is wrong.
 
-## D2: ripwire from its release, checksum-verified
+## D2: ripwire built from its tag, cached
 
-The pin is fail-closed in `analyze` (`internal/ripwireadapter/version.go`), so
-the gate installs exactly one release, named by `ripwire-version`, from
-`github.com/redhat-et/ripwire/releases/download/v<version>/`. The asset is
-`ripwire-<version>-linux-x64.tar.gz` (the job runs on `ubuntu-latest`), and its
-`.sha256` sibling is filtered to the asset's own line before `sha256sum
---check`, so an empty or foreign checksum file fails the step rather than
-checking nothing (the same rule as the vibe-check install). The binary is
-unpacked under `RUNNER_TEMP`, smoke-tested with `--version`, and its directory
-appended to `GITHUB_PATH`.
+The pin is fail-closed in `analyze` (`internal/ripwireadapter/version.go`):
+it accepts only the `--version` line `ripwire 0.7.0 … built_from=5a3df04…`.
+ripwire's Linux release assets report `0.7.0-dev … built_from=unknown`, for
+0.7.0 through 0.7.3: the release workflow's Linux legs build in a container
+whose checkout has no `.git`, so `cmake/version_stamp.cmake` stamps them as
+builds of unknown provenance (redhat-et/ripwire#1110). The first version of
+this change downloaded the checksum-verified asset, and the Python dogfood
+showed `analyze` refusing it. Loosening the pin would weaken a protected
+check, so it stays.
 
-The default `0.7.0` is the version vibe-check releases up to v0.5.0 accept.
-A future release that moves its ripwire pin moves this default in the same
-change; a caller pinning an older `version` can pass `ripwire-version`.
+So on a cache miss the gate clones the `v<version>` tag (depth 1, outside the
+workspace) and builds it with the runner's gcc 14 (`std::print` needs C++23
+library support that the default gcc 13 lacks), Release, target `ripwire`.
+A clone sitting exactly on the tag is stamped as the release, as a local
+build of `v0.7.0` showed (`0.7.0 … built_from=5a3df049e`). The step checks
+the `--version` line names the release before copying the binary into the
+cached directory, so a bad build is never cached. `actions/cache` keys it by
+ripwire version, runner OS and arch, so only a caller's first run (or a new
+version) pays for the build, a few minutes. `analyze`'s own pin check still
+verifies whatever is on `PATH`.
+
+Once ripwire publishes correctly stamped Linux assets, the build can go back
+to a checksum-verified download.
 
 ## D3: Trust model
 
 Python and TypeScript analysis parses the caller's code with ripwire; it
-doesn't build or run it. The Go path is unchanged (`analyze` compiles the
+doesn't build or run it. The ripwire build compiles ripwire's own source at its
+release tag, fetched from github.com/redhat-et/ripwire; nothing of the
+caller's checkout is built. The Go path is unchanged (`analyze` compiles the
 module). The workflow still declares only `contents: read` and needs no
 secrets.
 

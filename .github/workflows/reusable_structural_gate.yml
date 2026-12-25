@@ -17,11 +17,13 @@
 # does (go.mod, then pyproject.toml/setup.py/setup.cfg, then tsconfig.json,
 # then a .py vs .ts/.tsx file count), or takes it from the `language` input.
 # A Go module gets actions/setup-go; a Python or TypeScript project gets the
-# pinned ripwire release instead (checksum-verified against its .sha256),
-# which `analyze` requires on PATH for those languages.
+# pinned ripwire release instead, built from its tag and cached (see the
+# Restore/Build ripwire steps), which `analyze` requires on PATH for those
+# languages.
 #
 # Trust model (design.md D6): the gate itself runs only the released,
-# checksum-verified vibe-check and ripwire binaries — trusted code. For a Go
+# checksum-verified vibe-check binary and ripwire built from its release
+# tag — trusted code. For a Go
 # module, `vibe-check analyze` compiles the caller's target module, which is the same trust posture as running Go
 # tests on a fork PR in the caller's own CI; there is deliberately no fork
 # guard (callers who want one can add their own job-level `if:`). No secrets
@@ -265,34 +267,59 @@ jobs:
 
       # Install ripwire (#209): Python and TypeScript analysis needs ripwire
       # on PATH, at exactly the version the vibe-check release pins (analyze
-      # refuses any other and exits 2). Same posture as the vibe-check
-      # install: a release asset under RUNNER_TEMP, checked against the
-      # release's own .sha256 before it is unpacked, fail-closed.
-      - name: Install ripwire
+      # refuses any other and exits 2). ripwire's Linux release assets can't
+      # be used: they are stamped `X.Y.Z-dev`, built_from=unknown
+      # (redhat-et/ripwire#1110), which analyze refuses. So the gate builds
+      # the release tag from a git clone, which stamps it as the release, and
+      # caches the binary per version and runner: only a caller's first run
+      # (or a new version) pays for the build. analyze's own pin check still
+      # verifies the version and commit of whatever is on PATH.
+      - name: Restore ripwire
         if: steps.language.outputs.language != 'go'
+        id: ripwire-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ripwire-bin
+          key: ripwire-${{ inputs.ripwire-version }}-${{ runner.os }}-${{ runner.arch }}-tag-build-v1
+
+      - name: Build ripwire
+        if: steps.language.outputs.language != 'go' && steps.ripwire-cache.outputs.cache-hit != 'true'
         env:
           RIPWIRE_VERSION: ${{ inputs.ripwire-version }}
         shell: bash
         run: |
           set -euo pipefail
 
-          name="ripwire-${RIPWIRE_VERSION}-linux-x64"
-          download_base="https://github.com/redhat-et/ripwire/releases/download/v${RIPWIRE_VERSION}"
+          # The tag itself, with its .git, so cmake/version_stamp.cmake sees
+          # HEAD exactly on v<version> and stamps the release. Outside the
+          # workspace: nothing of the caller's checkout is built or read.
+          src="$RUNNER_TEMP/ripwire-src"
+          git clone --quiet --depth 1 --branch "v${RIPWIRE_VERSION}" \
+            https://github.com/redhat-et/ripwire.git "$src"
 
-          install_dir="$RUNNER_TEMP/ripwire"
-          mkdir -p "$install_dir"
-          cd "$install_dir"
+          # ripwire is C++23 (std::print): the runner's gcc 14, not its
+          # default gcc 13.
+          CC=gcc-14 CXX=g++-14 cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$src/build" --target ripwire -j "$(nproc)"
 
-          curl -fsSLO "$download_base/$name.tar.gz"
-          curl -fsSLO "$download_base/$name.tar.gz.sha256"
+          # Cache only a binary stamped as the release, so a bad build is
+          # never restored on a later run.
+          line=$("$src/build/ripwire" --version)
+          echo "$line"
+          case "$line" in
+            "ripwire ${RIPWIRE_VERSION} ("*) ;;
+            *) echo "::error::the build of v${RIPWIRE_VERSION} reports '$line', not the release"; exit 1 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/ripwire-bin"
+          cp "$src/build/ripwire" "$RUNNER_TEMP/ripwire-bin/ripwire"
 
-          # The .sha256 names exactly this asset; an empty or foreign one
-          # fails the pipeline rather than checking nothing.
-          grep "  $name.tar.gz$" "$name.tar.gz.sha256" | sha256sum --check -
-
-          tar -xzf "$name.tar.gz"
-          "$install_dir/$name/ripwire" --version
-          echo "$install_dir/$name" >> "$GITHUB_PATH"
+      - name: Put ripwire on PATH
+        if: steps.language.outputs.language != 'go'
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/ripwire-bin/ripwire" --version
+          echo "$RUNNER_TEMP/ripwire-bin" >> "$GITHUB_PATH"
 
       # Analyze head (task 1.4, design D11): snapshot the caller's PR head
       # into head.json at the workspace root. No threshold flags are passed
