@@ -80,7 +80,7 @@ on:
         default: "auto"
         type: string
       ripwire-version:
-        description: "ripwire release installed for a Python or TypeScript project. It must be the version the installed vibe-check release accepts (0.7.0 through v0.5.0), or analyze refuses it."
+        description: "ripwire release installed for a Python or TypeScript project: a semantic version like 0.7.0 (a 'v' prefix is accepted and normalized; any other form fails the job before analysis). It must be the version the installed vibe-check release accepts (0.7.0 through v0.5.0), or analyze refuses it."
         required: false
         default: "0.7.0"
         type: string
@@ -289,6 +289,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
+          # SC-002: ripwire-version is caller-controlled input, so allowlist
+          # it before it reaches the clone command and the release-stamp case
+          # below. A bare semantic version, with an optional 'v' prefix that
+          # is normalized away — the sibling `version` input takes v-prefixed
+          # tags, so v0.7.0 must not fail as "branch vv0.7.0 not found" with
+          # no pointer at the input at fault. Anything else fails the job
+          # before any clone or build, with the expected form named.
+          ver="${RIPWIRE_VERSION#v}"
+          if ! [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::ripwire-version is '${RIPWIRE_VERSION}', not a semantic version like 0.7.0 (a 'v' prefix is accepted)"
+            exit 2
+          fi
+          RIPWIRE_VERSION="$ver"
 
           # The tag itself, with its .git, so cmake/version_stamp.cmake sees
           # HEAD exactly on v<version> and stamps the release. Outside the
