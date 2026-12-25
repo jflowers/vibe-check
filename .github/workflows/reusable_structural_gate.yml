@@ -19,7 +19,10 @@
 # A Go module gets actions/setup-go; a Python or TypeScript project gets the
 # pinned ripwire release instead, built from its tag and cached (see the
 # Restore/Build ripwire steps), which `analyze` requires on PATH for those
-# languages.
+# languages. The build needs git, cmake, nproc, gcc-14 and g++-14 on the
+# runner image (ripwire is C++23); the Build ripwire step asserts each and
+# fails naming any missing tool, because ubuntu-latest is a rolling alias
+# whose preinstalled toolchain set is not a contract.
 #
 # Trust model (design.md D6): the gate itself runs only the released,
 # checksum-verified vibe-check binary and ripwire built from its release
@@ -304,6 +307,19 @@ jobs:
           fi
           RIPWIRE_VERSION="$ver"
 
+          # ripwire is C++23 (std::print): gcc 14, not the runner image's
+          # default gcc 13. ubuntu-latest is a rolling alias whose preinstalled
+          # toolchain set is not a contract, so assert every build dependency
+          # before cloning: an image rotation that drops one fails every
+          # cold-cache run here, with the missing tool named, instead of a
+          # stochastic cmake configure failure that warm caches mask.
+          for tool in git cmake nproc gcc-14 g++-14; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              echo "::error::$tool is not installed on the runner image; the ripwire build needs git, cmake, nproc, gcc-14 and g++-14 (C++23). Pin this workflow to a runner image carrying them, or install the toolchain before calling."
+              exit 2
+            fi
+          done
+
           # The tag itself, with its .git, so cmake/version_stamp.cmake sees
           # HEAD exactly on v<version> and stamps the release. Outside the
           # workspace: nothing of the caller's checkout is built or read.
@@ -311,8 +327,8 @@ jobs:
           git clone --quiet --depth 1 --branch "v${RIPWIRE_VERSION}" \
             https://github.com/redhat-et/ripwire.git "$src"
 
-          # ripwire is C++23 (std::print): the runner's gcc 14, not its
-          # default gcc 13.
+          # Toolchain asserted above; cmake picks up CC/CXX from the
+          # environment.
           CC=gcc-14 CXX=g++-14 cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release
           cmake --build "$src/build" --target ripwire -j "$(nproc)"
 

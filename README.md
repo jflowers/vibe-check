@@ -517,7 +517,10 @@ release instead, because `analyze` needs ripwire on `PATH` for those languages. 
 release binaries are stamped as development builds (redhat-et/ripwire#1110), which `analyze`
 refuses, so the gate builds the release tag from a git clone and caches the binary per ripwire
 version and runner: a repository's first Python or TypeScript run spends a few minutes on the
-build, and later runs restore it. The caller is the same one-job workflow
+build, and later runs restore it. The build needs `git`, `cmake`, `nproc`, `gcc-14` and `g++-14`
+on the runner image (ripwire is C++23); the build step asserts each and fails naming any missing
+tool — `ubuntu-latest` carries them today, but it is a rolling alias whose toolchain set is not a
+contract. The caller is the same one-job workflow
 `vibe-check init --ci` writes, with no extra inputs:
 
 ```yaml
