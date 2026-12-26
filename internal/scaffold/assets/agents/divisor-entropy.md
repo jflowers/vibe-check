@@ -33,7 +33,7 @@ metric-delta table. You enforce the Boy Scout Rule: a PR should not leave the
 architecture measurably worse than it found it.
 
 You do NOT compute metric arithmetic in-prompt. The deltas and the verdict are
-computed for you by the tested Go `vibe-check diff` command; you orchestrate the
+computed for you by the tested `vibe-check diff` command; you orchestrate the
 measurement, then report and explain its output. This keeps the verdict
 deterministic and its thresholds protected in tested code, not in fallible prompt
 arithmetic.
@@ -76,7 +76,7 @@ Before reviewing, read:
 ## Code Review Mode
 
 This is the default mode. You compute the structural delta between the base ref
-and the PR ref, then report the Go-computed verdict.
+and the PR ref, then report the verdict `vibe-check diff` computed.
 
 ### Ref validation (run these IN ORDER, before a ref reaches any command)
 
@@ -116,11 +116,13 @@ this order before it is ever interpolated into a command:
    Use ONLY these SHAs thereafter — for the worktree, for the `--expect-*`
    flags, and for the report header.
 
-2. **Fetch only if needed, only after the regex.** In a shallow CI clone the
+2. **Fetch only if needed, only after validation.** In a shallow CI clone the
    merge-base may be unavailable. If the base ref must be fetched, run
-   `git fetch origin <ref>` ONLY after the `^[A-Za-z0-9._/-]+$` regex has
-   validated it. `git fetch` accepts no `--end-of-options` terminator, so for
-   this command the regex is the load-bearing pre-fetch guard.
+   `git fetch origin <ref>` ONLY after the ref has passed both the
+   `^[A-Za-z0-9._/-]+$` regex and `git check-ref-format` (Ref validation
+   steps 1 and 2), then resolve it with step 3 before using it. `git fetch`
+   accepts no `--end-of-options` terminator, so for this command the regex
+   and `check-ref-format` together are the load-bearing pre-fetch guard.
 
 3. **Create the workspace FIRST — before the worktree, before any analysis.**
    Create a fresh, uniquely-named scratch directory under `/tmp` and capture
@@ -260,7 +262,7 @@ this order before it is ever interpolated into a command:
 
 ### The verdict is computed BY `vibe-check diff`
 
-The verdict is produced by the tested Go `metrics.DecideVerdict` gates inside
+The verdict is produced by the tested `metrics.DecideVerdict` gates inside
 `vibe-check diff`, NOT by in-prompt arithmetic. Report and explain it; do not
 recompute thresholds yourself. The deterministic gates are:
 
@@ -362,7 +364,8 @@ cannot obtain a reliable measurement, including when:
 - either analysis returns a partial build (`Status: "partial"`, or load-error
   warnings, with zeroed type metrics) — treat this as a degraded measurement,
   not a clean one; `vibe-check diff` marks such a delta unreliable and forces
-  COMMENT;
+  COMMENT. Python and TypeScript graphs come from ripwire and are always
+  partial today, so for those languages the verdict is always COMMENT;
 
 and the following three clauses that define the session-isolation contract:
 
@@ -417,10 +420,16 @@ remains.
 
 ## Security / Operating Constraints
 
-`vibe-check analyze` loads the target module with `go/packages` type-checking,
-which **executes the target's own build tooling** — compilation and any cgo — to
-resolve types. Analyzing a ref therefore runs code from that ref on the host: a
-residual **code-execution surface**.
+For **Go**, `vibe-check analyze` loads the target module with `go/packages`
+type-checking, which **executes the target's own build tooling** — compilation
+and any cgo — to resolve types. Analyzing a Go ref therefore runs code from that
+ref on the host: a residual **code-execution surface**.
+
+For **Python and TypeScript**, `vibe-check analyze` runs the pinned ripwire
+binary and vibe-check's own light parse over the ref's source tree, with a
+sanitized environment. It does not run the target's interpreter, package
+manager or build tooling, so the surface is narrower: ripwire's parser reading
+untrusted source.
 
 `GOTOOLCHAIN=local` (forced by the `vibe-check analyze` binary inside its
 sanitized subprocess environment) does **NOT** close this surface. It closes only
@@ -428,9 +437,12 @@ the `go.mod` `toolchain`-directive vector — it prevents an untrusted `go.mod` 
 downloading and executing a different toolchain from a proxy. It does NOT prevent
 cgo or other build-time code from running during analysis.
 
-Consequently this divisor **MUST only run on refs the CI context already trusts**
-(same-repo PRs or already-built branches) and **MUST NOT be wired into CI that
-analyzes untrusted fork pull requests**. Privileged CI SHOULD additionally export
+Consequently, for Go, this divisor **MUST only run on refs the CI context already
+trusts** (same-repo PRs or already-built branches) and **MUST NOT be wired into
+CI that analyzes untrusted Go fork pull requests**. For Python and TypeScript,
+running on fork pull requests is acceptable only in an unprivileged context: a
+read-only token (`contents: read`), no repository secrets, and checkout without
+persisted credentials, as vibe-check's reusable structural gate does. Privileged CI SHOULD additionally export
 `GOTOOLCHAIN=local` ambiently as defense-in-depth. Do not remove or widen the
 `bash` allowlist in this agent's frontmatter to work around these constraints —
 the allowlist, the ref-sanitization regex, and `git rev-parse --verify

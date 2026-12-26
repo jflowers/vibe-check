@@ -269,6 +269,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   properties.
   Spec: `openspec/changes/entropy-diff-session-isolation/`
 
+### Fixed
+
+- The agent and command files that `vibe-check init` deploys now work in
+  Python and TypeScript repositories, not only Go ones. They take the project
+  identity from `provenance.input.modulePath` instead of `go.mod`, and the
+  trend agent passes `analyze` a directory instead of `./...`, which `analyze`
+  rejects. It also stores snapshots under a valid Dewey category and reports
+  pruned snapshots instead of claiming to delete them. The security sections
+  separate Go's build-executing analysis from ripwire's, and the reporter
+  rejects a directory that begins with `-`.
+
 ## [0.3.0] - 2026-10-28
 
 ### Added

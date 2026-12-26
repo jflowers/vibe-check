@@ -361,3 +361,44 @@ func bashPermissions(content string) (allow map[string]bool, denyCatchAll bool) 
 	}
 	return allow, denyCatchAll
 }
+
+// TestEmbeddedAssets_LanguageNeutral guards the scaffolded agent and command
+// assets against Go-only instructions: init deploys the same files into Go,
+// Python and TypeScript repositories, so they must not resolve the project
+// from go.mod alone, pass a package pattern to analyze, or describe the
+// target as a Go codebase. Every deployed asset must also end in a newline.
+func TestEmbeddedAssets_LanguageNeutral(t *testing.T) {
+	t.Parallel()
+	forbidden := []string{
+		"Go codebase",
+		"from `go.mod`",
+		"Read `go.mod` in the project root",
+		".json ./...",
+		"`metric-snapshot`",
+		"removal mechanism",
+	}
+	for _, assets := range []fs.FS{agentAssetsFS, commandAssetsFS} {
+		err := fs.WalkDir(assets, ".", func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			data, err := fs.ReadFile(assets, p)
+			if err != nil {
+				return err
+			}
+			content := string(data)
+			for _, needle := range forbidden {
+				if strings.Contains(content, needle) {
+					t.Errorf("%s contains Go-only or invalid text %q", p, needle)
+				}
+			}
+			if !strings.HasSuffix(content, "\n") {
+				t.Errorf("%s does not end in a newline", p)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk embedded assets: %v", err)
+		}
+	}
+}
