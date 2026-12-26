@@ -278,7 +278,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rejects. It also stores snapshots under a valid Dewey category and reports
   pruned snapshots instead of claiming to delete them. The security sections
   separate Go's build-executing analysis from ripwire's, and the reporter
-  rejects a directory that begins with `-`.
+  rejects a directory that begins with `-`. Documentation impact: #228
 
 ## [0.3.0] - 2026-10-28
 
