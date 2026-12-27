@@ -279,6 +279,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pruned snapshots instead of claiming to delete them. The security sections
   separate Go's build-executing analysis from ripwire's, and the reporter
   rejects a directory that begins with `-`. Documentation impact: #228
+- `/vibe-check trending` now builds a usable history. It runs `analyze
+  --store`, stores the full snapshot JSON under a valid Dewey category (it
+  stored a summary the trend agent skipped as corrupted), and fetches whole
+  snapshots with `dewey_get_page` for comparison and for deduplication, which
+  now matches on the exact module path and commit. It passes its directory to
+  the trend agent, which takes an optional directory after its mode instead
+  of always analyzing `.`. The trend agent's temp files get unpredictable
+  names, neither agent asks for a cleanup its allowlist can't run, and
+  retention must not call `dewey_delete_page`. divisor-entropy rejects a base
+  ref that begins with `-` before it reaches `git fetch`, and all three agents
+  treat tool output and stored snapshots as data, not instructions.
+  Spec: `openspec/changes/scaffold-snapshot-hardening/`
 
 ## [0.3.0] - 2026-10-28
 
