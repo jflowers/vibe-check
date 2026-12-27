@@ -766,17 +766,18 @@ func TestTightenThresholds(t *testing.T) {
 		instability *float64
 		distance    *float64
 		lcom        *int
+		newLCOM     *int
 		wantErr     bool
 		want        metrics.VerdictThresholds
 	}{
 		{name: "no_overrides", want: def},
-		{name: "tighter_instability", instability: float64Ptr(0.05), want: metrics.VerdictThresholds{MaxInstabilityDelta: 0.05, MaxDistanceDelta: 0.20, MaxLCOMDelta: 2}},
+		{name: "tighter_instability", instability: float64Ptr(0.05), want: metrics.VerdictThresholds{MaxInstabilityDelta: 0.05, MaxDistanceDelta: 0.20, MaxLCOMDelta: 2, MaxNewPackageLCOM: 12}},
 		{name: "equal_instability_noop", instability: float64Ptr(0.15), want: def},
 		{name: "looser_instability", instability: float64Ptr(0.16), wantErr: true},
-		{name: "tighter_distance", distance: float64Ptr(0.10), want: metrics.VerdictThresholds{MaxInstabilityDelta: 0.15, MaxDistanceDelta: 0.10, MaxLCOMDelta: 2}},
+		{name: "tighter_distance", distance: float64Ptr(0.10), want: metrics.VerdictThresholds{MaxInstabilityDelta: 0.15, MaxDistanceDelta: 0.10, MaxLCOMDelta: 2, MaxNewPackageLCOM: 12}},
 		{name: "equal_distance_noop", distance: float64Ptr(0.20), want: def},
 		{name: "looser_distance", distance: float64Ptr(0.21), wantErr: true},
-		{name: "tighter_lcom", lcom: intPtr(1), want: metrics.VerdictThresholds{MaxInstabilityDelta: 0.15, MaxDistanceDelta: 0.20, MaxLCOMDelta: 1}},
+		{name: "tighter_lcom", lcom: intPtr(1), want: metrics.VerdictThresholds{MaxInstabilityDelta: 0.15, MaxDistanceDelta: 0.20, MaxLCOMDelta: 1, MaxNewPackageLCOM: 12}},
 		{name: "equal_lcom_noop", lcom: intPtr(2), want: def},
 		{name: "looser_lcom", lcom: intPtr(3), wantErr: true},
 		{name: "nan_instability", instability: float64Ptr(math.NaN()), wantErr: true},
@@ -786,11 +787,15 @@ func TestTightenThresholds(t *testing.T) {
 		{name: "nan_distance", distance: float64Ptr(math.NaN()), wantErr: true},
 		{name: "negative_distance", distance: float64Ptr(-0.10), wantErr: true},
 		{name: "negative_lcom", lcom: intPtr(-1), wantErr: true},
+		{name: "tighter_new_package_lcom", newLCOM: intPtr(5), want: metrics.VerdictThresholds{MaxInstabilityDelta: 0.15, MaxDistanceDelta: 0.20, MaxLCOMDelta: 2, MaxNewPackageLCOM: 5}},
+		{name: "equal_new_package_lcom_noop", newLCOM: intPtr(12), want: def},
+		{name: "looser_new_package_lcom", newLCOM: intPtr(13), wantErr: true},
+		{name: "negative_new_package_lcom", newLCOM: intPtr(-1), wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := tightenThresholds(def, tt.instability, tt.distance, tt.lcom)
+			got, err := tightenThresholds(def, tt.instability, tt.distance, tt.lcom, tt.newLCOM)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("expected error for looser override, got nil")
@@ -820,6 +825,7 @@ func TestDiffCommand_TightenOnlyRejectsLooser(t *testing.T) {
 		{"instability", "--max-instability-delta", "0.30"},
 		{"distance", "--max-distance-delta", "0.50"},
 		{"lcom", "--max-lcom-delta", "5"},
+		{"new_package_lcom", "--max-new-package-lcom", "13"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1100,7 +1106,7 @@ func TestDiffCommand_Help(t *testing.T) {
 	}
 	output := out.String()
 	for _, want := range []string{
-		"diff", "--json", "--markdown", "--gate", "--max-instability-delta", "--max-distance-delta", "--max-lcom-delta",
+		"diff", "--json", "--markdown", "--gate", "--max-instability-delta", "--max-distance-delta", "--max-lcom-delta", "--max-new-package-lcom",
 		"--expect-base-sha", "--expect-pr-sha", "40-character lowercase hexadecimal",
 	} {
 		if !strings.Contains(output, want) {

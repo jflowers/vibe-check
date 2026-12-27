@@ -377,7 +377,7 @@ metrics/            # Universal coupling metrics model (Layer 1)
   adapter.go        # Adapter interface and Capability type
   compute.go        # Metric computation functions
   cycle.go          # Cycle type for circular dependency representation
-  delta.go          # GraphDelta + ComputeDelta (base vs PR deltas, entropy direction)
+  delta.go          # GraphDelta + ComputeDelta (base vs PR deltas, new-package move pairing, entropy direction)
   doc.go            # Package-level GoDoc
   external.go       # ExternalAdapter (JSON-RPC subprocess)
   graph.go          # ModuleGraph, ModuleResult, Provenance, ProvenanceInput types
@@ -416,8 +416,9 @@ The architecture follows a three-layer design per the RFC phasing:
   interface, security primitives, provenance metadata (`Provenance`/
   `ProvenanceInput` types, schema `1.4`), and the base↔PR entropy delta engine
   (`ComputeDelta`) plus verdict engine (`DecideVerdict`) with protected
-  gate thresholds (ΔInstability ≥ 0.15, ΔDistance ≥ 0.20, ΔLCOM ≥ 2, or a
-  new circular dependency). The deterministic report engine (grades,
+  gate thresholds (ΔInstability ≥ 0.15, ΔDistance ≥ 0.20, ΔLCOM ≥ 2, a
+  new circular dependency, or a new package with absolute LCOM4 ≥ 12 —
+  move/rename-aware via `NewPackage` pairing). The deterministic report engine (grades,
   aggregates, recommendations, markdown rendering, `--json` report model)
   lives in the Layer-1 subpackage `metrics/report/`, which imports the
   universal model types but adds no adapter or CLI dependencies.

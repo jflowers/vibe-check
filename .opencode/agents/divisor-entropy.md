@@ -383,14 +383,19 @@ recompute thresholds yourself. The deterministic gates are:
 - any existing package's ΔInstability ≥ 0.15 → **REQUEST CHANGES**;
 - any package's ΔDistance ≥ 0.20 → **REQUEST CHANGES**;
 - any package's ΔLCOM ≥ 2 → **REQUEST CHANGES**;
+- a package new in the PR with LCOM4 ≥ 12 → **REQUEST CHANGES** (a new package
+  that looks like a move or rename of a removed one fails only if its LCOM4
+  also grew by ≥ 2);
 - smaller non-zero shifts that cross no threshold → **COMMENT**;
 - metrics improve or stay stable → **APPROVE**.
 
 Pre-existing cycles that are unchanged do NOT, on their own, trigger REQUEST
-CHANGES. Added and removed packages are reported for information only and never
-trigger a gate. Float deltas are rounded to 4 decimal places before comparison
-and the gates are inclusive (`≥`); the exact rules are the single source of truth
-inside `vibe-check diff`.
+CHANGES. A new package has no base, so it is judged only on its absolute LCOM4;
+its instability and distance never trigger a gate (a new `main` package or leaf
+is extreme on both by design). Removed packages never trigger a gate. Float
+deltas are rounded to 4 decimal places before comparison and the gates are
+inclusive (`≥`); the exact rules are the single source of truth inside
+`vibe-check diff`.
 
 ---
 
@@ -453,7 +458,8 @@ Severity levels: CRITICAL, HIGH, MEDIUM, LOW (per `.opencode/uf/packs/severity.m
 - **APPROVE** when metrics improve or remain stable and no gate fired
   (`vibe-check diff` reports `APPROVE`).
 - **REQUEST CHANGES** when `vibe-check diff` reports `REQUEST_CHANGES`: a new
-  cycle, or ΔInstability ≥ 0.15, ΔDistance ≥ 0.20, or ΔLCOM ≥ 2 on any package.
+  cycle, ΔInstability ≥ 0.15, ΔDistance ≥ 0.20, or ΔLCOM ≥ 2 on any package, or
+  a new package with LCOM4 ≥ 12.
 - **COMMENT** for smaller material shifts below every threshold, and whenever the
   measurement is unreliable (see Graceful Degradation).
 

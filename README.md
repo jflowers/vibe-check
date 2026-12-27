@@ -281,9 +281,23 @@ vibe-check diff --expect-base-sha <base-sha> --expect-pr-sha <pr-sha> base.json 
 `diff` computes per-module deltas (Ca, Ce, instability, abstractness, distance, LCOM), new
 and resolved cycles, an entropy direction (`improving`, `stable`, or `degrading`), and a
 verdict — `APPROVE`, `COMMENT`, or `REQUEST_CHANGES`. The protected gates are
-Δinstability ≥ 0.15, Δdistance ≥ 0.20, ΔLCOM ≥ 2, or a new circular dependency (any of
-which yields `REQUEST_CHANGES`); smaller non-zero shifts yield `COMMENT`; an improving or
-flat delta yields `APPROVE`. A partial/unreliable input is always downgraded to `COMMENT`.
+Δinstability ≥ 0.15, Δdistance ≥ 0.20, ΔLCOM ≥ 2, a new circular dependency, or a new
+package with LCOM4 ≥ 12 (any of which yields `REQUEST_CHANGES`); smaller non-zero shifts
+yield `COMMENT`; an improving or flat delta yields `APPROVE`. A partial/unreliable input is
+always downgraded to `COMMENT`.
+
+A package that exists only in the PR has no base to take a delta against, so it is judged on
+its absolute LCOM4 instead, and the reason names it (for example `new-package-lcom: new
+module "example.com/m/sprawl" lcom 30 >= threshold 12`). Only LCOM4 is judged: a new `main`
+package (instability 1.0) or a new leaf (instability 0.0, often distance 1.0) is extreme on
+instability and distance by design, so an absolute limit on either would fail sound PRs. Go
+files carrying the generated-code header stay out of LCOM4 here as they do for every
+package. A new package that looks like a move or rename of a removed package — the same last
+import-path element, else the same package name, else the same exported-type, abstract-type
+and line counts — fails only if its LCOM4 also grew by at least the ΔLCOM gate, so it is not
+charged for cohesion it already had. The default of 12 comes from 90 packages across five Go
+repositories of this ecosystem: median LCOM4 0, 95th percentile 9, and every value at or
+below 10 except two outliers (21 and 24). `--max-new-package-lcom` tightens it.
 
 Before computing any delta, `diff` verifies its inputs' identity, failing closed. It refuses
 with exit `2` — a diagnostic on standard error, no report — when both inputs carry
@@ -327,8 +341,9 @@ protected thresholds, or the exit code, so it is never a gate input. Under `--ga
 By default it exits `0` whenever both inputs are valid — the verdict is data in the payload, so a
 `REQUEST_CHANGES` verdict still exits `0` — and `2` when an input is missing, unreadable, or
 schema-invalid, an expectation flag is malformed, the inputs fail identity verification, or a
-`--max-instability-delta`, `--max-distance-delta`, or `--max-lcom-delta` override is looser
-than the protected default (overrides may only tighten).
+`--max-instability-delta`, `--max-distance-delta`, `--max-lcom-delta`, or
+`--max-new-package-lcom` override is looser than the protected default (overrides may only
+tighten).
 With `--gate`, a `REQUEST_CHANGES` verdict instead exits `1` (an `APPROVE` or `COMMENT` verdict
 still exits `0`), so CI can block a PR on structural regression. The verdict and reasons are
 still written to the payload; only the exit code changes. See the `structural-gate` job in
@@ -541,11 +556,12 @@ Python or TypeScript project runs it and publishes the report, but it is not enf
 | `max-instability-delta` | string | unset | Optional tighten-only instability-delta threshold forwarded to `diff --gate` as `--max-instability-delta`. Unset keeps the protected default (`0.15`); a looser value is rejected by the CLI with exit `2`. |
 | `max-distance-delta` | string | unset | Optional tighten-only distance-delta threshold forwarded to `diff --gate` as `--max-distance-delta`. Unset keeps the protected default (`0.20`); a looser value is rejected by the CLI with exit `2`. |
 | `max-lcom-delta` | string | unset | Optional tighten-only LCOM-delta threshold forwarded to `diff --gate` as `--max-lcom-delta`. Unset keeps the protected default (`2`); a looser value is rejected by the CLI with exit `2`. |
+| `max-new-package-lcom` | string | unset | Optional tighten-only absolute LCOM4 threshold for packages new in the PR, forwarded to `diff --gate` as `--max-new-package-lcom`. Unset keeps the protected default (`12`); a looser value is rejected by the CLI with exit `2`. Needs a `version` that has the flag. |
 
-All seven inputs are strings: quote numeric-looking values (for example
+All ten inputs are strings: quote numeric-looking values (for example
 `max-instability-delta: "0.10"`) or GitHub rejects them at dispatch time. The three
-`max-*-delta` inputs are tighten-only — a value looser than the protected default fails the job
-with exit `2` instead of weakening the gate.
+`max-*-delta` inputs and `max-new-package-lcom` are tighten-only — a value looser than the
+protected default fails the job with exit `2` instead of weakening the gate.
 
 ### Caller permissions
 

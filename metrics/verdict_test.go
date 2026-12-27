@@ -10,7 +10,7 @@ func TestDefaultVerdictThresholds_ProtectedDefaults(t *testing.T) {
 	t.Parallel()
 
 	got := DefaultVerdictThresholds()
-	want := VerdictThresholds{MaxInstabilityDelta: 0.15, MaxDistanceDelta: 0.20, MaxLCOMDelta: 2}
+	want := VerdictThresholds{MaxInstabilityDelta: 0.15, MaxDistanceDelta: 0.20, MaxLCOMDelta: 2, MaxNewPackageLCOM: 12}
 	if got != want {
 		t.Errorf("DefaultVerdictThresholds: got %+v, want %+v", got, want)
 	}

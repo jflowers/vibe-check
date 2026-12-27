@@ -26,6 +26,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `diff` judges packages that are new in the PR instead of only listing them
+  (#237). A new package has no base to take a delta against, so it is judged
+  on its absolute LCOM4: LCOM4 ≥ 12 yields `REQUEST_CHANGES` (exit 1 under
+  `--gate`) with a `new-package-lcom` reason naming the package in the table,
+  markdown and JSON reports. A new package that looks like a move or rename of
+  a removed one (same last path element, package name, or exported-type,
+  abstract-type and line counts) fails only if its LCOM4 also grew by at least
+  the ΔLCOM gate. Instability and distance are not judged for new packages,
+  since a new `main` package or leaf is extreme on both by design. The
+  default comes from 90 packages across five Go repositories (median 0, 95th
+  percentile 9). The new tighten-only `--max-new-package-lcom` flag lowers it,
+  and the reusable structural gate forwards a new `max-new-package-lcom`
+  input. `metrics.GraphDelta` gains `NewPackages` and
+  `metrics.VerdictThresholds` gains `MaxNewPackageLCOM`.
 - The reusable structural gate analyzes Python and TypeScript projects (#209).
   It works out the caller's language as `analyze` does (or takes a new
   `language` input), provides the pinned ripwire release for Python and

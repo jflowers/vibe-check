@@ -10,8 +10,9 @@
 # against the release's checksums.txt), checks out the caller's PR head and
 # base revisions itself, analyzes both with `vibe-check analyze`, fails on a
 # REQUEST_CHANGES verdict from `diff --gate` (protected thresholds by
-# default; the three max-*-delta inputs are tighten-only overrides), and
-# appends the `diff --markdown` report to the job step summary.
+# default; the three max-*-delta inputs and max-new-package-lcom are
+# tighten-only overrides), and appends the `diff --markdown` report to the
+# job step summary.
 #
 # Languages (#209): the gate works out the caller's language as `analyze`
 # does (go.mod, then pyproject.toml/setup.py/setup.cfg, then tsconfig.json,
@@ -97,6 +98,10 @@ on:
         type: string
       max-lcom-delta:
         description: "Optional tighten-only LCOM-delta threshold forwarded to diff --gate as --max-lcom-delta. Unset keeps the protected default (2); a looser value is rejected by the CLI with exit 2 rather than weakening the gate."
+        required: false
+        type: string
+      max-new-package-lcom:
+        description: "Optional tighten-only absolute LCOM4 threshold for packages new in the PR, forwarded to diff --gate as --max-new-package-lcom. Unset keeps the protected default (12); a looser value is rejected by the CLI with exit 2 rather than weakening the gate. Requires a vibe-check release that has the flag."
         required: false
         type: string
 
@@ -403,10 +408,11 @@ jobs:
       # --gate` exits 1 on REQUEST_CHANGES (failing the job), 0 on APPROVE
       # or COMMENT, and 2 on a tool failure (missing or schema-invalid
       # snapshot) — the gate step owns the exit code. The three optional
-      # max-*-delta inputs are tighten-only overrides appended only when
-      # non-empty: an unset workflow_call string input is the empty string,
-      # and an unset input must not forward a value, keeping the no-override
-      # invocation identical to the self-gate's. The workflow performs no
+      # max-*-delta inputs and max-new-package-lcom are tighten-only
+      # overrides appended only when non-empty: an unset workflow_call
+      # string input is the empty string, and an unset input must not
+      # forward a value, keeping the no-override invocation identical to the
+      # self-gate's. The workflow performs no
       # threshold validation of its own — the CLI's tighten-only enforcement
       # (exit 2 on a looser-than-protected value) is a protected gate left
       # entirely to diff (design D9).
@@ -415,6 +421,7 @@ jobs:
           MAX_INSTABILITY_DELTA: ${{ inputs.max-instability-delta }}
           MAX_DISTANCE_DELTA: ${{ inputs.max-distance-delta }}
           MAX_LCOM_DELTA: ${{ inputs.max-lcom-delta }}
+          MAX_NEW_PACKAGE_LCOM: ${{ inputs.max-new-package-lcom }}
         shell: bash
         run: |
           set -euo pipefail
@@ -431,6 +438,9 @@ jobs:
           fi
           if [ -n "$MAX_LCOM_DELTA" ]; then
             args+=(--max-lcom-delta "$MAX_LCOM_DELTA")
+          fi
+          if [ -n "$MAX_NEW_PACKAGE_LCOM" ]; then
+            args+=(--max-new-package-lcom "$MAX_NEW_PACKAGE_LCOM")
           fi
 
           vibe-check diff --gate base.json head.json "${args[@]}"

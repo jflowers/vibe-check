@@ -406,13 +406,14 @@ func writeListSection(w io.Writer, title string, items []string) {
 }
 
 // tightenThresholds applies tighten-only overrides to the protected default
-// gates. Each override argument is nil when its flag was not set. An override is
-// accepted only when it does not exceed the default: a smaller value tightens
-// the gate and an equal value is a no-op, so neither weakens it. A looser
+// gates. Each override argument is nil when its flag was not set; newLCOM is
+// the --max-new-package-lcom override. An override is accepted only when it
+// does not exceed the default: a smaller value tightens the gate and an equal
+// value is a no-op, so neither weakens it. A looser
 // (strictly greater) override returns an error naming the offending flag,
 // enforcing the AGENTS.md gatekeeping mandate that protected quality gates may
 // be tightened but never weakened.
-func tightenThresholds(def metrics.VerdictThresholds, instability, distance *float64, lcom *int) (metrics.VerdictThresholds, error) {
+func tightenThresholds(def metrics.VerdictThresholds, instability, distance *float64, lcom, newLCOM *int) (metrics.VerdictThresholds, error) {
 	out := def
 	if instability != nil {
 		if math.IsNaN(*instability) || math.IsInf(*instability, 0) || *instability < 0 || *instability > 1 {
@@ -441,6 +442,15 @@ func tightenThresholds(def metrics.VerdictThresholds, instability, distance *flo
 		}
 		out.MaxLCOMDelta = *lcom
 	}
+	if newLCOM != nil {
+		if *newLCOM < 0 {
+			return def, fmt.Errorf("--max-new-package-lcom %d is invalid: must be a non-negative integer", *newLCOM)
+		}
+		if *newLCOM > def.MaxNewPackageLCOM {
+			return def, fmt.Errorf("--max-new-package-lcom %d is looser than the protected default %d: overrides may only tighten (lower) the gate", *newLCOM, def.MaxNewPackageLCOM)
+		}
+		out.MaxNewPackageLCOM = *newLCOM
+	}
 	return out, nil
 }
 
@@ -454,6 +464,7 @@ func diffCmd() *cobra.Command {
 		maxInstabilityDelta float64
 		maxDistanceDelta    float64
 		maxLCOMDelta        int
+		maxNewPackageLCOM   int
 		noProvenance        bool
 		gate                bool
 		expectBaseSHA       string
@@ -487,9 +498,18 @@ an input is missing, unreadable, or schema-invalid. With --gate, a
 REQUEST_CHANGES verdict instead exits 1 so CI can block the PR on structural
 regression.
 
-The --max-*-delta override flags are TIGHTEN-ONLY: a value looser than the
-protected default (instability 0.15, distance 0.20, LCOM 2) is rejected with
-exit code 2.
+A package present only in the PR has no base to compare with, so it is judged
+on its absolute LCOM4 instead: a new package with LCOM4 >= 12 yields
+REQUEST_CHANGES. A new package that looks like a move or rename of a removed
+package (same last path element, same package name, or the same exported
+types, abstract types and line count) fails only if its LCOM4 also grew by at
+least the LCOM delta gate, so it is never charged for cohesion it already had.
+Instability and distance are not judged for new packages: a new main package
+or leaf is extreme on both by design.
+
+The --max-*-delta and --max-new-package-lcom override flags are TIGHTEN-ONLY:
+a value looser than the protected default (instability 0.15, distance 0.20,
+LCOM 2, new-package LCOM 12) is rejected with exit code 2.
 
 Identity verification: diff refuses inputs that provably describe different
 modules (both inputs carry provenance.input.modulePath and the values differ)
@@ -522,6 +542,7 @@ by default so downstream consumers can attribute and audit the output. Use
 				instOverride *float64
 				distOverride *float64
 				lcomOverride *int
+				newOverride  *int
 			)
 			if cmd.Flags().Changed("max-instability-delta") {
 				instOverride = &maxInstabilityDelta
@@ -532,8 +553,11 @@ by default so downstream consumers can attribute and audit the output. Use
 			if cmd.Flags().Changed("max-lcom-delta") {
 				lcomOverride = &maxLCOMDelta
 			}
+			if cmd.Flags().Changed("max-new-package-lcom") {
+				newOverride = &maxNewPackageLCOM
+			}
 
-			thresholds, err := tightenThresholds(defaults, instOverride, distOverride, lcomOverride)
+			thresholds, err := tightenThresholds(defaults, instOverride, distOverride, lcomOverride, newOverride)
 			if err != nil {
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Error:", err)
 				return &exitCodeError{code: 2, err: err}
@@ -589,6 +613,7 @@ by default so downstream consumers can attribute and audit the output. Use
 	cmd.Flags().Float64Var(&maxInstabilityDelta, "max-instability-delta", defaults.MaxInstabilityDelta, "Tighten-only instability-increase gate (must be <= 0.15)")
 	cmd.Flags().Float64Var(&maxDistanceDelta, "max-distance-delta", defaults.MaxDistanceDelta, "Tighten-only distance-increase gate (must be <= 0.20)")
 	cmd.Flags().IntVar(&maxLCOMDelta, "max-lcom-delta", defaults.MaxLCOMDelta, "Tighten-only LCOM-increase gate (must be <= 2)")
+	cmd.Flags().IntVar(&maxNewPackageLCOM, "max-new-package-lcom", defaults.MaxNewPackageLCOM, "Tighten-only absolute LCOM4 gate for packages new in the PR (must be <= 12)")
 	cmd.Flags().BoolVar(&noProvenance, "no-provenance", false, "Omit provenance metadata for byte-reproducible output")
 	cmd.Flags().BoolVar(&gate, "gate", false, "Exit 1 when the verdict is REQUEST_CHANGES (for CI regression gating)")
 	cmd.Flags().StringVar(&expectBaseSHA, "expect-base-sha", "",

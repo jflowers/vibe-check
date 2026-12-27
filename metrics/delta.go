@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 )
@@ -21,8 +22,9 @@ const (
 	// measurement is unreliable.
 	EntropyStable EntropyDirection = "stable"
 	// EntropyDegrading indicates at least one REQUEST_CHANGES gate was crossed
-	// (a new cycle, or a rounded ΔInstability ≥ 0.15, ΔDistance ≥ 0.20, or
-	// ΔLCOM ≥ 2 under the default protected thresholds).
+	// (a new cycle, a rounded ΔInstability ≥ 0.15, ΔDistance ≥ 0.20, or
+	// ΔLCOM ≥ 2, or a new package failing the new-package LCOM gate, under the
+	// default protected thresholds).
 	EntropyDegrading EntropyDirection = "degrading"
 )
 
@@ -55,6 +57,30 @@ type Delta struct {
 	LCOM int `json:"lcom"`
 }
 
+// NewPackage describes a package present only in the PR graph. A new package
+// has no base to take a delta against, so the new-package gate in
+// [DecideVerdict] judges its absolute LCOM4. Instability and distance are not
+// judged: a new main package (I = 1.0) or a new leaf (I = 0.0, often D = 1.0)
+// is extreme by design, so an absolute limit on either would fail sound PRs.
+//
+// When the package looks like a move or rename of a removed package (see
+// [ComputeDelta]), MovedFrom names that package and BaseLCOM carries its
+// LCOM4, so the gate does not charge the package for cohesion it already had.
+type NewPackage struct {
+	// Path is the new package's import path.
+	Path string `json:"path"`
+	// LCOM is the new package's absolute LCOM4. Unit: non-negative integer
+	// count of connected components (0 = no exported methods). Generated files
+	// are already excluded from LCOM4 by the Go adapter.
+	LCOM int `json:"lcom"`
+	// MovedFrom is the import path of the removed package this one is taken to
+	// be a move or rename of; empty when no counterpart was found.
+	MovedFrom string `json:"movedFrom,omitempty"`
+	// BaseLCOM is the LCOM4 of the MovedFrom package in the base graph. Unit:
+	// non-negative integer. Meaningful only when MovedFrom is non-empty.
+	BaseLCOM int `json:"baseLcom,omitempty"`
+}
+
 // GraphDelta is the complete, deterministic comparison between a base and a PR
 // [ModuleGraph]. All slice fields are emitted in a stable, sorted order.
 type GraphDelta struct {
@@ -62,13 +88,19 @@ type GraphDelta struct {
 	// sorted ascending by Path.
 	Modules []Delta `json:"modules"`
 	// Added lists import paths present only in the PR graph, sorted ascending.
-	// It is REPORT-ONLY and never feeds any gate or verdict; it is suppressed
-	// (left empty) when Unreliable is true.
+	// It is a report list; the gate input for added packages is NewPackages.
+	// It is suppressed (left empty) when Unreliable is true.
 	Added []string `json:"added"`
 	// Removed lists import paths present only in the base graph, sorted
-	// ascending. It is REPORT-ONLY and never feeds any gate or verdict; it is
+	// ascending. It is a report list and never feeds any gate on its own
+	// (removed packages serve only as move counterparts in NewPackages); it is
 	// suppressed (left empty) when Unreliable is true.
 	Removed []string `json:"removed"`
+	// NewPackages describes every Added package with the absolute LCOM4 the
+	// new-package gate judges, plus its move counterpart when one was found
+	// (see [ComputeDelta]). Sorted ascending by Path; one entry per Added path.
+	// It is suppressed (left empty) when Unreliable is true.
+	NewPackages []NewPackage `json:"newPackages"`
 	// NewCycles lists cycles present in the PR graph but absent from the base
 	// graph, sorted by their member-set key. Members within each cycle are
 	// normalized (sorted lexicographically).
@@ -100,7 +132,15 @@ type GraphDelta struct {
 //   - Modules are matched by [Module.Path]: modules in both graphs produce a
 //     [Delta] (PR field minus base field); modules only in the PR graph are
 //     appended to Added; modules only in the base graph are appended to Removed.
-//     Added/Removed modules produce no Delta entry and no gate effect.
+//     Added/Removed modules produce no Delta entry.
+//   - Every Added module also produces a [NewPackage] carrying its absolute
+//     LCOM4. An added module is paired one-to-one with a removed module it
+//     appears to be a move or rename of, trying three keys in order across all
+//     modules: the same last import-path element, then the same package name,
+//     then the same structural fingerprint (exported types, abstract types,
+//     and a non-zero total line count). Within a key, added and removed
+//     modules are visited in ascending path order and the first unpaired
+//     match wins, so pairing is deterministic.
 //   - Cycle identity is the sorted member set (rotation- and order-invariant).
 //     NewCycles are in the PR but not the base; ResolvedCycles are in the base
 //     but not the PR; cycles in both are pre-existing and excluded from both.
@@ -112,6 +152,7 @@ func ComputeDelta(base, pr *ModuleGraph) GraphDelta {
 			Modules:        []Delta{},
 			Added:          []string{},
 			Removed:        []string{},
+			NewPackages:    []NewPackage{},
 			NewCycles:      []Cycle{},
 			ResolvedCycles: []Cycle{},
 			Direction:      EntropyStable,
@@ -152,9 +193,9 @@ func ComputeDelta(base, pr *ModuleGraph) GraphDelta {
 
 	newCycles, resolvedCycles := diffCycles(base.Cycles, pr.Cycles)
 
-	// Added/Removed are report-only; suppress them entirely when the
-	// measurement is unreliable so no downstream consumer treats a
-	// build-artifact difference as signal.
+	// Suppress the package-membership signal entirely when the measurement is
+	// unreliable so no downstream consumer treats a build-artifact difference
+	// as signal.
 	if unreliable {
 		added = []string{}
 		removed = []string{}
@@ -164,20 +205,77 @@ func ComputeDelta(base, pr *ModuleGraph) GraphDelta {
 	sort.Strings(added)
 	sort.Strings(removed)
 
+	newPackages := newPackageEntries(added, removed, baseByPath, prByPath)
+
 	direction := EntropyStable
 	if !unreliable {
-		direction = computeDirection(modules, newCycles, resolvedCycles)
+		direction = computeDirection(modules, newPackages, newCycles, resolvedCycles)
 	}
 
 	return GraphDelta{
 		Modules:        modules,
 		Added:          added,
 		Removed:        removed,
+		NewPackages:    newPackages,
 		NewCycles:      newCycles,
 		ResolvedCycles: resolvedCycles,
 		Direction:      direction,
 		Unreliable:     unreliable,
 	}
+}
+
+// newPackageEntries builds one [NewPackage] per added path (added and removed
+// must be sorted ascending) and pairs each with at most one removed module it
+// appears to be a move or rename of. The keys are tried in order — last
+// import-path element, package name, structural fingerprint — each over every
+// still-unpaired module, so a stronger key always claims a counterpart before
+// a weaker one. The result is sorted by Path and is non-nil.
+func newPackageEntries(added, removed []string, baseByPath, prByPath map[string]ModuleResult) []NewPackage {
+	out := make([]NewPackage, len(added))
+	for i, path := range added {
+		out[i] = NewPackage{Path: path, LCOM: int(prByPath[path].LCOM)}
+	}
+
+	keys := []func(ModuleResult) string{
+		func(m ModuleResult) string { return lastPathElement(m.Path) },
+		func(m ModuleResult) string { return m.Name },
+		func(m ModuleResult) string {
+			if m.TotalLines == 0 {
+				return "" // no source measured: the fingerprint carries no identity
+			}
+			return fmt.Sprintf("%d/%d/%d", m.ExportedTypes, m.AbstractTypes, m.TotalLines)
+		},
+	}
+	paired := make(map[string]bool, len(removed))
+	for _, key := range keys {
+		for i := range out {
+			if out[i].MovedFrom != "" {
+				continue
+			}
+			k := key(prByPath[out[i].Path])
+			if k == "" {
+				continue
+			}
+			for _, r := range removed {
+				if paired[r] || key(baseByPath[r]) != k {
+					continue
+				}
+				paired[r] = true
+				out[i].MovedFrom = r
+				out[i].BaseLCOM = int(baseByPath[r].LCOM)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// lastPathElement returns the final "/"-separated element of an import path.
+func lastPathElement(path string) string {
+	if i := strings.LastIndex(path, "/"); i >= 0 {
+		return path[i+1:]
+	}
+	return path
 }
 
 // graphUnreliable reports whether a graph indicates an unreliable measurement:
@@ -264,14 +362,19 @@ func normalizedCycle(c Cycle) Cycle {
 }
 
 // computeDirection derives the reporting-only [EntropyDirection] from the
-// per-module deltas and cycle changes using the default protected thresholds
-// and the shared 4-decimal round-half-away-from-zero rule. A crossed gate wins
+// per-module deltas, the new packages, and cycle changes using the default
+// protected thresholds and the shared 4-decimal round-half-away-from-zero rule. A crossed gate wins
 // (degrading); otherwise a sufficiently large improvement or a resolved cycle
 // yields improving; otherwise stable.
-func computeDirection(modules []Delta, newCycles, resolvedCycles []Cycle) EntropyDirection {
+func computeDirection(modules []Delta, newPackages []NewPackage, newCycles, resolvedCycles []Cycle) EntropyDirection {
 	t := DefaultVerdictThresholds()
 
 	gateCrossed := len(newCycles) > 0
+	for _, p := range newPackages {
+		if newPackageFails(p, t) {
+			gateCrossed = true
+		}
+	}
 	improved := len(resolvedCycles) > 0
 
 	for _, m := range modules {

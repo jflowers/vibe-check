@@ -41,16 +41,31 @@ type VerdictThresholds struct {
 	// greater than or equal to this value triggers REQUEST_CHANGES. Unit:
 	// non-negative integer (connected components). Default: 2.
 	MaxLCOMDelta int
+	// MaxNewPackageLCOM is the inclusive absolute-LCOM gate for a package
+	// present only in the PR graph, which has no base value to take a delta
+	// against. A new package whose LCOM4 is greater than or equal to this value
+	// triggers REQUEST_CHANGES, unless it is a move or rename of a removed
+	// package (see [NewPackage]) whose LCOM4 grew by less than MaxLCOMDelta.
+	// Unit: non-negative integer (connected components). Default: 12.
+	MaxNewPackageLCOM int
 }
 
 // DefaultVerdictThresholds returns the protected default gate values:
-// ΔInstability ≥ 0.15, ΔDistance ≥ 0.20, and ΔLCOM ≥ 2. These defaults are
-// quality gates and MUST NOT be loosened; callers may only tighten them.
+// ΔInstability ≥ 0.15, ΔDistance ≥ 0.20, ΔLCOM ≥ 2, and a new package's
+// LCOM4 ≥ 12. These defaults are quality gates and MUST NOT be loosened;
+// callers may only tighten them.
+//
+// The new-package default comes from measured data: across 90 packages in
+// five Go repositories of the project's ecosystem the LCOM4 median was 0, the
+// 95th percentile 9, and every value but two outliers (21 and 24) was 10 or
+// below. 12 sits just above that body, so a new package as incohesive as an
+// established one passes while one far outside it fails.
 func DefaultVerdictThresholds() VerdictThresholds {
 	return VerdictThresholds{
 		MaxInstabilityDelta: 0.15,
 		MaxDistanceDelta:    0.20,
 		MaxLCOMDelta:        2,
+		MaxNewPackageLCOM:   12,
 	}
 }
 
@@ -83,14 +98,20 @@ func roundTo4(x float64) float64 {
 //
 //  1. If d.Unreliable (partial build), the verdict is forced to COMMENT — never
 //     APPROVE — with a single partial-build reason.
-//  2. Otherwise, if any gate fires (a new cycle, or a rounded ΔInstability ≥
+//  2. Otherwise, if any gate fires (a new cycle, a rounded ΔInstability ≥
 //     MaxInstabilityDelta, ΔDistance ≥ MaxDistanceDelta, or ΔLCOM ≥
-//     MaxLCOMDelta), the verdict is REQUEST_CHANGES with one reason per gate.
+//     MaxLCOMDelta, or a new package failing the new-package LCOM gate), the
+//     verdict is REQUEST_CHANGES with one reason per gate.
 //  3. Otherwise, if any sub-gate worsening exists (a rounded ΔInstability > 0,
 //     ΔDistance > 0, or ΔLCOM > 0, or a new cycle), the verdict is COMMENT.
 //  4. Otherwise the verdict is APPROVE with no reasons.
 //
-// Added and removed packages never contribute to any gate or sub-gate.
+// New packages (d.NewPackages) are judged only by the new-package LCOM gate
+// (see [VerdictThresholds.MaxNewPackageLCOM]); they never contribute to the
+// instability or distance gates or to the COMMENT sub-gate, because a new
+// package has no base value and a new main package or leaf is extreme on
+// instability and distance by design. Removed packages never contribute to
+// any gate or sub-gate.
 func DecideVerdict(d GraphDelta, t VerdictThresholds) (Verdict, []string) {
 	if d.Unreliable {
 		return VerdictComment, []string{"partial-build: measurement unreliable, verdict downgraded to COMMENT"}
@@ -111,7 +132,8 @@ func DecideVerdict(d GraphDelta, t VerdictThresholds) (Verdict, []string) {
 // gateReasons collects the REQUEST_CHANGES reasons for a delta in a
 // deterministic, stable-sorted order: new-cycle reasons first (sorted by their
 // member-set key), then per-module reasons (sorted by module path, and within a
-// module ordered instability, distance, LCOM).
+// module ordered instability, distance, LCOM), then new-package reasons
+// (sorted by package path).
 func gateReasons(d GraphDelta, t VerdictThresholds) []string {
 	var reasons []string
 
@@ -148,12 +170,47 @@ func gateReasons(d GraphDelta, t VerdictThresholds) []string {
 		}
 	}
 
+	pkgs := append([]NewPackage(nil), d.NewPackages...)
+	sort.Slice(pkgs, func(i, j int) bool { return pkgs[i].Path < pkgs[j].Path })
+	for _, p := range pkgs {
+		if !newPackageFails(p, t) {
+			continue
+		}
+		reason := fmt.Sprintf(
+			"new-package-lcom: new module %q lcom %d >= threshold %d",
+			p.Path, p.LCOM, t.MaxNewPackageLCOM,
+		)
+		if p.MovedFrom != "" {
+			reason += fmt.Sprintf(
+				" (moved from %q, lcom delta %d >= threshold %d)",
+				p.MovedFrom, p.LCOM-p.BaseLCOM, t.MaxLCOMDelta,
+			)
+		}
+		reasons = append(reasons, reason)
+	}
+
 	return reasons
+}
+
+// newPackageFails reports whether a new package fails the new-package LCOM
+// gate: its absolute LCOM4 is at least t.MaxNewPackageLCOM and, when it is a
+// move or rename of a removed package, its LCOM4 also grew by at least
+// t.MaxLCOMDelta over that package's — so a moved package is never charged
+// for cohesion it already had.
+func newPackageFails(p NewPackage, t VerdictThresholds) bool {
+	if p.LCOM < t.MaxNewPackageLCOM {
+		return false
+	}
+	if p.MovedFrom != "" && p.LCOM-p.BaseLCOM < t.MaxLCOMDelta {
+		return false
+	}
+	return true
 }
 
 // hasMaterialShift reports whether any module worsened by a rounded, non-zero
 // amount, or a new cycle exists. Improvements (negative deltas) and added or
-// removed packages never count as a material shift.
+// removed packages never count as a material shift (a new package that fails
+// the new-package gate is a gate reason, not a shift).
 func hasMaterialShift(d GraphDelta) bool {
 	if len(d.NewCycles) > 0 {
 		return true
