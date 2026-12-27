@@ -314,12 +314,18 @@ func writeInitSummary(w io.Writer, targetDir string, res *scaffold.Result, ci bo
 // human summary after a --ci run. The workflow file is user property once
 // written (design D7), so the summary tells the user the follow-up actions
 // init deliberately does not take on their behalf: committing the file,
-// wiring branch protection, and any tightening or pin bumps they want.
+// making the gate block a merge (the scaffolded workflow alone does not, see
+// #238), and any tightening or pin bumps they want.
 func writeCINextSteps(w io.Writer, targetDir string) {
 	workflowPath := filepath.Join(targetDir, ".github", "workflows", scaffold.CIWorkflowName)
 	_, _ = fmt.Fprintf(w, "CI workflow next steps (%s):\n", workflowPath)
 	_, _ = fmt.Fprintln(w, "  - commit the workflow file to your repository")
-	_, _ = fmt.Fprintln(w, "  - the gate is advisory until branch protection marks its check required")
+	_, _ = fmt.Fprintln(w, "  - the gate does not block a merge yet: move its structural-gate job into the workflow")
+	_, _ = fmt.Fprintln(w, "    holding the aggregate job branch protection requires (for example `CI OK`), add it to")
+	_, _ = fmt.Fprintln(w, "    that job's needs:, and fail the aggregate unless needs.structural-gate.result is exactly")
+	_, _ = fmt.Fprintln(w, "    `success` on a pull request — a skipped job counts as passing for a required check")
+	_, _ = fmt.Fprintln(w, "  - for Python and TypeScript the gate's result is always partial and it never fails, so")
+	_, _ = fmt.Fprintln(w, "    requiring it enforces nothing")
 	_, _ = fmt.Fprintln(w, "  - uncomment the tighten-only max-*-delta inputs to tighten thresholds beyond the protected defaults")
 	_, _ = fmt.Fprintln(w, "  - edit `branches:` when your default branch is not `main` — the gate never triggers otherwise")
 	_, _ = fmt.Fprintln(w, "  - bump the pinned release by editing the file; reruns of `init --ci` skip it")
@@ -368,7 +374,9 @@ fail-closed: a dev build, an unparseable or below-v0.3.0 tag, or an
 unresolvable release commit exits 2 before any files are written. The
 emitted workflow is user property — skipped on rerun even under --force,
 which keeps its .opencode/-only overwrite semantics — and the run summary
-ends with next steps for committing and wiring it.
+ends with next steps for committing and wiring it. The scaffolded workflow
+does not block a merge on its own: the summary says how to make the gate
+part of the repository's required aggregate check.
 
 Existing files are skipped by default; use --force to overwrite them. The target
 path defaults to the current directory. Output is a human-readable summary by

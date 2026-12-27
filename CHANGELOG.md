@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The structural gate blocks a merge in this repository (#238). The job that
+  builds vibe-check from the PR's own source moved from
+  `vibe-check-structural-gate.yaml` (deleted) into `ci.yml`, and `CI OK`, the
+  required check, needs it: it must succeed on a code PR and be skipped on a
+  push or a chore PR, and any other result (a failure, a cancellation, or a
+  skip on a code PR) turns `CI OK` red. The moved job drops the fork guard —
+  every PR here comes from a fork, so the gate never ran — and its checkouts
+  set `persist-credentials: false`. The README's new "Blocking a merge"
+  section documents the aggregate pattern for callers, why requiring the
+  gate's check directly fails when a caller's `if:` skips it, and that a
+  Python or TypeScript gate is always partial and never fails.
+  `vibe-check init --ci` now ends its summary with the step that makes the
+  scaffolded gate block a merge, and the scaffolded workflow's header says
+  it does not block on its own.
+
 ### Added
 
 - The reusable structural gate analyzes Python and TypeScript projects (#209).

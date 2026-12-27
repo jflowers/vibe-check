@@ -3,6 +3,10 @@
 # Edit freely to uncomment tighten-only thresholds, bump the pinned release,
 # or adjust `branches:` when your default branch is not `main`.
 # Docs: https://github.com/zero-dot-force/vibe-check#ci-integration
+# This workflow alone does not block a merge: move the structural-gate job into
+# the workflow holding your required aggregate job and have that job fail unless
+# needs.structural-gate.result is exactly `success` on a pull request (README
+# "### Blocking a merge"). A Python or TypeScript gate never fails.
 name: vibe-check structural gate
 on:
   pull_request:

@@ -289,10 +289,9 @@ golangci-lint run ./...
 .goreleaser.yaml    # GoReleaser configuration for cross-platform binary releases
 coverage-floors.json # Committed per-package coverage floor baseline (tighten-only; enforced by the CI Coverage ratchet step)
 .github/workflows/  # CI and release workflows
-  ci.yml            # Build, test, vet, lint, and coverage-floor ratchet on PR and push; structural-gate-dogfood job dogfoods the reusable gate on PRs
+  ci.yml            # Build, test, vet, lint, coverage-floor ratchet, and the blocking structural-gate job (built from the PR's source; CI OK needs it) on PR and push; structural-gate-dogfood jobs dogfood the reusable gate on PRs
   release.yml       # Release pipeline (workflow_dispatch tag → jflowers/ship go-release.yml → GitHub Release)
   reusable_structural_gate.yml # Reusable workflow_call structural gate consuming the released binary
-  vibe-check-structural-gate.yaml # Entropy-regression gate on pull_request; same filename `vibe-check init --ci` scaffolds
 .opencode/          # OpenCode agent configuration, skills, packs
 .specify/           # Constitution and governance memory
 .uf/                # Unbound Force tooling configuration

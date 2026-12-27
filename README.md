@@ -329,14 +329,15 @@ schema-invalid, an expectation flag is malformed, the inputs fail identity verif
 than the protected default (overrides may only tighten).
 With `--gate`, a `REQUEST_CHANGES` verdict instead exits `1` (an `APPROVE` or `COMMENT` verdict
 still exits `0`), so CI can block a PR on structural regression. The verdict and reasons are
-still written to the payload; only the exit code changes. See
-[`.github/workflows/vibe-check-structural-gate.yaml`](.github/workflows/vibe-check-structural-gate.yaml) for the
-pull-request regression gate that runs `analyze` on both the PR head and base and then
-`diff --gate`; its Report step appends the `diff --markdown` report to the PR step
+still written to the payload; only the exit code changes. See the `structural-gate` job in
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) for the pull-request regression gate
+that builds vibe-check from the PR's own source, runs `analyze` on both the PR head and base,
+and then `diff --gate`; its Report step appends the `diff --markdown` report to the PR step
 summary, so the report appears in the Checks UI even when the gate fails.
 
-This gate is advisory until a repository admin enables branch protection and marks
-`structural-gate` required — it fails the check but does not by itself block a merge.
+That gate blocks a merge here: `CI OK`, the repository's required check, needs it and fails
+unless it succeeded on a code PR or was skipped on a push or a chore PR (see
+[Blocking a merge](#blocking-a-merge)).
 
 ## Tracking drift over time
 
@@ -412,6 +413,11 @@ thresholds, the `branches:` filter, and the pins freely. To upgrade the gate,
 edit the file's pins by hand (or delete the file and rerun `init --ci`);
 reruns alone never bump the version you pinned.
 
+The emitted workflow does not block a merge on its own, and `init --ci` ends its
+summary saying so: move the `structural-gate` job into the workflow holding
+your required aggregate job, as [Blocking a merge](#blocking-a-merge)
+describes.
+
 ### Calling the workflow
 
 Any repository can run the same structural gate on its pull requests with a single SHA-pinned
@@ -422,9 +428,9 @@ your PR head and base revisions itself, analyzes both, and fails the job on a `R
 verdict from `diff --gate` under the protected thresholds. The markdown diff report is appended
 to the job step summary even when the gate fails, and the gate job runs on `ubuntu-latest`, so
 a Go module must build on linux/amd64. Python and TypeScript projects are gated the same way:
-see [Python and TypeScript callers](#python-and-typescript-callers). As with the self-gate, this gate is advisory
-until a repository admin enables branch protection and marks the gate's check (`Structural
-Gate`) required — it fails the check but does not by itself block a merge.
+see [Python and TypeScript callers](#python-and-typescript-callers). A failing gate fails its
+check but does not by itself block a merge: see [Blocking a merge](#blocking-a-merge) for how to
+make it do so.
 
 ```yaml
 jobs:
@@ -456,6 +462,69 @@ jobs:
       go-version-file: services/api/go.mod  # must select that same module
       max-instability-delta: "0.10"         # tighten-only; quotes keep it a string
 ```
+
+### Blocking a merge
+
+The scaffolded workflow, and any job calling the reusable workflow, fails its check on a
+regression but does not stop a merge. Make the gate part of the aggregate job your branch
+protection already requires (a job such as `CI OK` that `needs:` every other job):
+
+1. Put the gate job in the **same workflow** as the aggregate job. `needs:` only reaches jobs in
+   the same workflow, so a gate in a separate workflow file can't be part of the aggregate.
+2. Add the gate to the aggregate's `needs:`, run the aggregate with `if: always()`, and compare
+   the gate's result with an **exact value**: `success` on a code pull request, `skipped` when
+   the run had no reason to gate (a push, a docs or chore PR). Any other result — `failure`,
+   `cancelled`, or `skipped` on a code PR — fails the aggregate. Never test for "not failure":
+   a skipped job counts as passing for a required check, so a gate skipped by a broken `if:` or
+   a failed upstream job would wave the PR through.
+
+```yaml
+jobs:
+  structural-gate:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    uses: zero-dot-force/vibe-check/.github/workflows/reusable_structural_gate.yml@<commit-sha>
+    with:
+      version: v0.5.0
+
+  ci-ok:
+    name: CI OK            # the check branch protection requires
+    needs: [test, structural-gate]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          EVENT: ${{ github.event_name }}
+          TEST: ${{ needs.test.result }}
+          GATE: ${{ needs.structural-gate.result }}
+        run: |
+          [ "$TEST" = success ] || { echo "::error::test: $TEST"; exit 1; }
+          if [ "$EVENT" = pull_request ]; then want=success; else want=skipped; fi
+          [ "$GATE" = "$want" ] || { echo "::error::structural-gate: $GATE, want $want"; exit 1; }
+```
+
+vibe-check's own [`ci.yml`](.github/workflows/ci.yml) does exactly this, with a scope job that
+also skips the gate on Dewey learnings and toolkit rollout PRs.
+
+**Requiring the gate's check directly doesn't work** when the calling job has an `if:`. GitHub
+names the check of a job that calls a reusable workflow after both jobs —
+`structural-gate / Structural Gate` — when it runs. When the caller's `if:` skips it, the called
+workflow never starts, and the only check reported is the calling job's own name,
+`structural-gate`, with the conclusion `skipped` (as seen on this repository's PRs: a docs PR
+reports `structural-gate-dogfood` skipped, a code PR reports
+`structural-gate-dogfood / Structural Gate`). GitHub's documentation on required status checks
+says a job skipped by a conditional reports success. So requiring
+`structural-gate / Structural Gate` leaves every skipped run waiting forever for a check that
+never arrives, and requiring `structural-gate` is satisfied only by the skip, which passes, while
+a run that executes reports under the other name. A plain job (no reusable workflow) skipped by
+its `if:` reports its own name as skipped, which also passes. Put the gate behind the aggregate
+instead.
+
+**Python and TypeScript gates never fail.** Their graphs always carry at least the
+`unsupported-metric` warning (duplication is not computed), so they are always `partial`, and
+`diff` downgrades a partial input to `COMMENT`, which `--gate` passes. Requiring the gate on a
+Python or TypeScript project runs it and publishes the report, but it is not enforcement.
 
 ### Inputs
 
@@ -534,7 +603,9 @@ jobs:
       version: v0.5.0
 ```
 
-Python and TypeScript analysis parses the code; it doesn't build or run it.
+Python and TypeScript analysis parses the code; it doesn't build or run it. Its result is always
+partial, so the gate reports but never fails: requiring it is not enforcement (see
+[Blocking a merge](#blocking-a-merge)).
 
 ### `path` / `go-version-file` coupling
 
@@ -568,7 +639,9 @@ read, so fork PRs work with zero configuration. Both checkout steps set
 into `.git/config`, where compiled build code could otherwise read it.
 
 vibe-check dogfoods this contract on every pull request — the `structural-gate-dogfood` job in
-[`ci.yml`](.github/workflows/ci.yml) calls the reusable workflow end-to-end.
+[`ci.yml`](.github/workflows/ci.yml) calls the reusable workflow end-to-end. Those dogfood jobs
+are advisory; the blocking gate there is the `structural-gate` job, which builds vibe-check from
+the PR's own source.
 
 ## Deploying agents and commands: `vibe-check init`
 

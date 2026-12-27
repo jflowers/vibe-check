@@ -542,8 +542,24 @@ func TestWriteInitSummary_NoticesSectionOnlyWhenPresent(t *testing.T) {
 	if !strings.Contains(ciOut.String(), ".github/workflows/vibe-check-structural-gate.yaml") {
 		t.Errorf("CI next-steps section must name the deployed workflow path; got:\n%s", ciOut.String())
 	}
-	if !strings.Contains(ciOut.String(), "branch protection") {
-		t.Errorf("CI next-steps section must state the gate is advisory until branch protection; got:\n%s", ciOut.String())
+	// #238: the scaffold alone does not block a merge, so the summary must
+	// say how to wire the gate into the required aggregate job, that a skip
+	// counts as passing, and that Python/TypeScript gates never fail.
+	for _, want := range []string{
+		"does not block a merge",
+		"branch protection requires",
+		"needs.structural-gate.result is exactly",
+		"`success` on a pull request",
+		"a skipped job counts as passing",
+		"Python and TypeScript",
+		"never fails",
+	} {
+		if !strings.Contains(ciOut.String(), want) {
+			t.Errorf("CI next-steps section missing %q; got:\n%s", want, ciOut.String())
+		}
+	}
+	if strings.Contains(ciOut.String(), "advisory until branch protection") {
+		t.Errorf("CI next-steps section must not suggest marking the gate required is enough; got:\n%s", ciOut.String())
 	}
 	if strings.Contains(ciOut.String(), "Notices:") {
 		t.Errorf("summary without notices must omit the Notices section even under --ci; got:\n%s", ciOut.String())

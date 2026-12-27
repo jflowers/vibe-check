@@ -1,8 +1,10 @@
-# CI pipeline for vibe-check: build, test, coverage-floor ratchet, vet, and lint.
-# Runs on pushes to main and pull requests targeting main.
-# The structural-gate-dogfood job (PRs only) smoke-tests the reusable
-# structural gate consumer path; the authoritative gate is vibe-check-structural-gate.yaml.
-# Dewey learnings PRs and toolkit rollout PRs skip all three (jflowers/ship's
+# CI pipeline for vibe-check: build, test, coverage-floor ratchet, vet, lint,
+# and the structural gate. Runs on pushes to main and pull requests targeting
+# main. The structural-gate job (PRs only) builds vibe-check from the PR's own
+# source and fails on a structural regression; CI OK needs it, so it blocks a
+# merge (#238). The structural-gate-dogfood jobs (PRs only) smoke-test the
+# reusable structural gate consumer path and stay advisory.
+# Dewey learnings PRs and toolkit rollout PRs skip all of them (jflowers/ship's
 # pr-scope.yml); CI OK is the required check.
 name: CI — Build, Test, and Lint
 
@@ -78,12 +80,71 @@ jobs:
         with:
           version: v2.15.0
 
+  # The authoritative structural gate: detects design-quality regression
+  # between a PR and its base by building vibe-check from the PR's own
+  # source, running `vibe-check analyze` on both refs, then
+  # `vibe-check diff --gate`, which fails on a REQUEST_CHANGES verdict
+  # (protected thresholds: Δinstability ≥ 0.15, Δdistance ≥ 0.20, ΔLCOM ≥ 2,
+  # or a new cycle). It lives in this workflow, not a separate one, so CI OK
+  # can need it: a gate in another workflow fails its check without blocking
+  # a merge.
+  structural-gate:
+    # PR-only: on a push the PR base is empty and the gate would compare a
+    # commit with itself. Chore PRs (scope code 'false') skip it like the
+    # jobs above. There is no fork guard: every PR here comes from a fork,
+    # and the gate compiles the PR's code with the same read-only token and
+    # no secrets that the test job already runs it with. Both checkouts set
+    # persist-credentials: false so that code can't read the token, as in
+    # reusable_structural_gate.yml.
+    needs: scope
+    if: github.event_name == 'pull_request' && needs.scope.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Build
+        run: go build -o bin/vibe-check ./cmd/vibe-check
+
+      - name: Analyze head
+        run: bin/vibe-check analyze --timeout 5m --output head.json .
+
+      - name: Analyze base
+        run: bin/vibe-check analyze --timeout 5m --output base.json ./base
+
+      - name: Gate
+        run: bin/vibe-check diff --gate base.json head.json
+
+      - name: Report
+        # Publish the entropy-diff report as a PR step summary. `if: always()`
+        # keeps the report rendering even when the gate step fails;
+        # `continue-on-error` keeps a render failure non-blocking so the gate
+        # step remains the authoritative conclusion. When analysis failed and
+        # a snapshot is missing, diff exits 2 with no stdout, so nothing is
+        # appended.
+        if: ${{ always() }}
+        continue-on-error: true
+        run: bin/vibe-check diff --markdown base.json head.json >> "$GITHUB_STEP_SUMMARY"
+
   # Dogfood the reusable structural gate (design.md D10): GitHub validates a
   # job-level `uses:` reference and its inputs only at dispatch time, so this
   # job dispatches the workflow_call consumer path on every PR — proving
   # reference resolution, default-input wiring, release download, and gate
   # execution end-to-end. A consumer smoke test, not the authoritative gate:
-  # vibe-check-structural-gate.yaml keeps building vibe-check from the PR's own source.
+  # the structural-gate job above builds vibe-check from the PR's own source.
   structural-gate-dogfood:
     # PR-only guard (spec-review advisory): ci.yml also triggers on push, and
     # on a push event github.event.pull_request.base.sha is empty — the
@@ -117,14 +178,17 @@ jobs:
     with:
       path: internal/ripwireadapter/testdata/python
 
-  # Required check. Passes only when scope succeeded and test and lint ran
-  # and passed (code PRs, pushes) or were skipped (chore PRs). A failed
-  # scope job would otherwise skip them, and a skipped job counts as
-  # passing. structural-gate-dogfood stays advisory, as before: it is not
-  # needed here.
+  # Required check. Passes only when scope succeeded and every needed job
+  # has the exact result this run calls for: test and lint succeeded (code
+  # PRs, pushes) or were skipped (chore PRs); structural-gate succeeded on a
+  # code PR and was skipped otherwise (pushes, chore PRs). Any other result
+  # (failure, cancelled, or a skip where a run was due) fails CI OK: a
+  # skipped job counts as passing for a required check, so the result is
+  # compared, never just tested for "not failed". The structural-gate-dogfood
+  # jobs stay advisory: they are not needed here.
   ci-ok:
     name: CI OK
-    needs: [scope, test, lint]
+    needs: [scope, test, lint, structural-gate]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -132,12 +196,14 @@ jobs:
     steps:
       - name: Check needed jobs
         env:
+          EVENT: ${{ github.event_name }}
           SCOPE: ${{ needs.scope.result }}
           CODE: ${{ needs.scope.outputs.code }}
           TEST: ${{ needs.test.result }}
           LINT: ${{ needs.lint.result }}
+          GATE: ${{ needs.structural-gate.result }}
         run: |
-          echo "scope=$SCOPE code=$CODE test=$TEST lint=$LINT"
+          echo "event=$EVENT scope=$SCOPE code=$CODE test=$TEST lint=$LINT gate=$GATE"
           [ "$SCOPE" = success ] || { echo "::error::scope: $SCOPE"; exit 1; }
           case "$CODE" in
             true) want=success ;;
@@ -146,4 +212,10 @@ jobs:
           esac
           [ "$TEST" = "$want" ] || { echo "::error::test: $TEST, want $want"; exit 1; }
           [ "$LINT" = "$want" ] || { echo "::error::lint: $LINT, want $want"; exit 1; }
+          if [ "$EVENT" = pull_request ] && [ "$CODE" = true ]; then
+            want_gate=success
+          else
+            want_gate=skipped
+          fi
+          [ "$GATE" = "$want_gate" ] || { echo "::error::structural-gate: $GATE, want $want_gate"; exit 1; }
           echo "CI passed."
