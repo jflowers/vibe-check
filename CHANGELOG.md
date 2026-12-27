@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Python or TypeScript gate is always partial and never fails.
   `vibe-check init --ci` now ends its summary with the step that makes the
   scaffolded gate block a merge, and the scaffolded workflow's header says
-  it does not block on its own.
+  it does not block on its own. Documentation impact: #239
 
 ### Added
 
