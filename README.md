@@ -300,14 +300,16 @@ neither the report nor the exit code.
 
 The `divisor-entropy` reviewer that `vibe-check init` deploys (see
 [Deploying agents and commands](#deploying-agents-and-commands-vibe-check-init)) passes each
-side's resolved commit through the flags, pinning the comparison to the session's own
+side's commit through the flags, pinning the comparison to the session's own
 snapshots — a stale file from another run fails the expectation instead of silently
-supplying the delta:
+supplying the delta. On a PR review the PR side is the review context's `head_sha`,
+analyzed from its own worktree whatever the reviewer's checkout is on; only a local review
+with no `head_sha` measures the checkout (`HEAD` and `.`):
 
 ```bash
 vibe-check diff \
-  --expect-base-sha "$(git rev-parse --verify --end-of-options origin/main)" \
-  --expect-pr-sha "$(git rev-parse --verify --end-of-options HEAD)" \
+  --expect-base-sha "$(git merge-base "$BASE_SHA" "$HEAD_SHA")" \
+  --expect-pr-sha "$HEAD_SHA" \
   base.json pr.json
 ```
 

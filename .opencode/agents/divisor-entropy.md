@@ -39,7 +39,8 @@ deterministic and its thresholds protected in tested code, not in fallible promp
 arithmetic.
 
 You operate in **Code Review Mode**: the caller asks you to review the changes on
-a PR branch against its base.
+a PR branch against its base. The PR side is the `head_sha` the review context
+gives, not whatever your checkout is on (see "Which commits to measure").
 
 ---
 
@@ -75,13 +76,46 @@ Before reviewing, read:
 
 ## Code Review Mode
 
-This is the default mode. You compute the structural delta between the base ref
-and the PR ref, then report the verdict `vibe-check diff` computed.
+This is the default mode. You compute the structural delta between the base
+commit and the PR commit, then report the verdict `vibe-check diff` computed.
+
+### Which commits to measure — read this FIRST
+
+Your checkout is NOT the pull request. A review command runs you from whatever
+branch its own checkout happens to be on, while the PR head is a different
+commit. Measuring the checkout instead of the PR compares the base with
+unrelated code, finds nothing changed, and approves a regression the PR
+actually carries. Decide which case you are in before running any command:
+
+- **PR review** — the review context (the input context in your prompt, for
+  example `kind: pr`) gives a `head_sha` and a `base_sha`. Those are the PR
+  commit and the base commit. Measure the PR side from its own worktree at
+  `head_sha`, exactly the way the base side is measured. Whenever a `head_sha`
+  was given you MUST NOT resolve the PR side from `HEAD`, MUST NOT analyze
+  `.`, and MUST NOT fall back to either when `head_sha` cannot be measured.
+  Use the plain `bash` blocks below.
+- **Local review** — no `head_sha` was given (for example a pre-PR review of
+  your own working tree). Only then is the PR side the checkout itself: `HEAD`
+  for its identity and `.` for its analysis, so uncommitted changes count. Use
+  the blocks marked `bash local-review` in place of the PR-review block of the
+  same step.
+
+When a `head_sha` was given but cannot be validated, found, fetched, put in a
+worktree, or analyzed, the PR was **not measured**: say so in the report
+(`PR head <head_sha> was not measured: <reason>`), return COMMENT, and never
+APPROVE. A result for any other commit is not a measurement of this PR.
 
 ### Ref validation (run these IN ORDER, before a ref reaches any command)
 
-The base ref is overridable, so it is untrusted input. Validate it in exactly
-this order before it is ever interpolated into a command:
+**Commit SHAs from the review context.** Check that `head_sha` and `base_sha`
+each match `^[0-9a-f]{40}$` before either reaches a command. This is stricter
+than the ref regex below (forty lowercase hex characters cannot start with `-`
+or carry a metacharacter), so it stands in for steps 1 and 2; do NOT run
+`git check-ref-format` on a SHA, which rejects one-level names. A `head_sha`
+that fails the check is not measured (see above).
+
+**Refs.** A base ref is overridable, so it is untrusted input. Validate it in
+exactly this order before it is ever interpolated into a command:
 
 1. **Regex gate FIRST.** Reject any base ref that does not match
    `^[A-Za-z0-9./][A-Za-z0-9._/-]*$`. This is the PRIMARY metacharacter defense
@@ -104,30 +138,58 @@ this order before it is ever interpolated into a command:
 
 ### Delta workflow
 
-1. **Determine the base ref.** Default the base to
-   `git merge-base HEAD origin/main` (matching the council's three-dot
-   `git diff main...HEAD` scope). If an explicit base ref is supplied, run the
-   ordered ref-validation steps above on it first.
+In the blocks below, `<head_sha>` and `<base_sha>` stand for the validated
+values from the review context: substitute them literally.
 
-   Resolve both refs to SHAs immediately after validation:
+1. **Resolve the two commits.**
+
+   **PR review.** Confirm both commits are present. Each command MUST print
+   exactly the SHA it was given:
 
    ```bash
+   git rev-parse --verify --end-of-options "<head_sha>^{commit}"
+   git rev-parse --verify --end-of-options "<base_sha>^{commit}"
+   ```
+
+   If either commit is missing, fetch it with `git fetch origin <sha>` (the
+   validated 40-hex SHA, nothing else) and run its `rev-parse` again. If
+   `head_sha` is still missing, the PR was not measured: return COMMENT.
+
+   Then take the base side from the merge-base of the two, matching the
+   council's three-dot `base_sha...head_sha` diff scope (it equals `base_sha`
+   when the PR is up to date with its base):
+
+   ```bash
+   BASE_SHA="$(git merge-base "<base_sha>" "<head_sha>")"
+   ```
+
+   If the review context gives a `head_sha` but no `base_sha`, use the
+   validated explicit base ref, or `origin/main`, in place of `<base_sha>`.
+
+   **Local review.** Default the base to `git merge-base HEAD origin/main`
+   (matching the council's three-dot `git diff main...HEAD` scope). If an
+   explicit base ref is supplied, run the ordered ref-validation steps above
+   on it first. Resolve both sides to SHAs immediately after validation:
+
+   ```bash local-review
    BASE_SHA="$(git rev-parse --verify --end-of-options "<base-ref>^{commit}")"
    PR_SHA="$(git rev-parse --verify --end-of-options "HEAD^{commit}")"
    ```
 
-   Use ONLY these SHAs thereafter — for the worktree, for the `--expect-*`
+   Use ONLY these SHAs thereafter — for the worktrees, for the `--expect-*`
    flags, and for the report header.
 
 2. **Fetch only if needed, only after validation.** In a shallow CI clone the
-   merge-base may be unavailable. If the base ref must be fetched, run
+   merge-base may be unavailable. If a base ref must be fetched, run
    `git fetch origin <ref>` ONLY after the ref has passed both the
    `^[A-Za-z0-9./][A-Za-z0-9._/-]*$` regex and `git check-ref-format` (Ref validation
    steps 1 and 2), then resolve it with step 3 before using it. `git fetch`
    accepts no `--end-of-options` terminator, so for this command the regex
-   and `check-ref-format` together are the load-bearing pre-fetch guard.
+   and `check-ref-format` together are the load-bearing pre-fetch guard. A
+   commit SHA from the review context is fetched only after it has passed the
+   `^[0-9a-f]{40}$` check.
 
-3. **Create the workspace FIRST — before the worktree, before any analysis.**
+3. **Create the workspace FIRST — before the worktrees, before any analysis.**
    Create a fresh, uniquely-named scratch directory under `/tmp` and capture
    its path:
 
@@ -151,7 +213,7 @@ this order before it is ever interpolated into a command:
 
    - If `WORKSPACE` is non-empty AND matches
      `^/tmp/vibe-entropy\.[A-Za-z0-9]{10}$` → use exactly that path as the
-     workspace for the worktree and both analyze output files.
+     workspace for the worktrees and both analyze output files.
    - If `WORKSPACE` is empty, denied (permission error), or does NOT match
      the pattern → the run degrades immediately: report the limitation
      (workspace creation failed), return COMMENT, do NOT create a worktree,
@@ -161,32 +223,55 @@ this order before it is ever interpolated into a command:
      exists to prevent. No further steps execute except cleanup (which is a
      no-op when no workspace was created).
 
-4. **Create an isolated worktree INSIDE the workspace.** Run `git worktree
-   prune` first to clear any stale entries, then create the worktree at a path
-   inside the validated workspace — outside the repo tree — so worktree state
-   and analyze outputs share one per-run directory:
+4. **Create isolated worktrees INSIDE the workspace.** Run `git worktree
+   prune` first to clear any stale entries, then create each worktree at a
+   path inside the validated workspace — outside the repo tree — so worktree
+   state and analyze outputs share one per-run directory.
+
+   **PR review** — one worktree per side:
 
    ```bash
    git worktree prune
    git worktree add "$WORKSPACE/base-worktree" "$BASE_SHA"
+   git worktree add "$WORKSPACE/pr-worktree" "<head_sha>"
    ```
 
-   The worktree path MUST be inside `WORKSPACE` (for example
-   `$WORKSPACE/base-worktree`) and MUST be outside the repository tree, so no
-   tool scanning the module picks it up and the single `rm -rf "$WORKSPACE"`
-   later cleans up both.
+   **Local review** — the PR side is the checkout, so only the base gets a
+   worktree:
 
-5. **Analyze both refs with the SAME binary — outputs INSIDE the workspace.**
-   Run `vibe-check analyze --output` on each ref, writing each JSON graph to a
-   file inside `WORKSPACE`. Every invocation names its directory explicitly
-   (the base worktree, or `.` for the PR checkout) — never rely on the
-   current-directory default, which inside the PR checkout would measure the
-   PR side twice. Each invocation uses a bounded `--timeout` and the
-   `--output` flag (the allowlist forbids shell redirection). Use `vibe-check`
-   — NOT `gaze` or `goda` — and use the same binary for both so the delta
-   reflects source changes, not tool-version changes.
+   ```bash local-review
+   git worktree prune
+   git worktree add "$WORKSPACE/base-worktree" "$BASE_SHA"
+   ```
+
+   Every worktree path MUST be inside `WORKSPACE` (`$WORKSPACE/base-worktree`,
+   `$WORKSPACE/pr-worktree`) and MUST be outside the repository tree, so no
+   tool scanning the module picks it up and the single `rm -rf "$WORKSPACE"`
+   later cleans up all of it. If the PR worktree cannot be created, the PR was
+   not measured: return COMMENT and clean up (step 8).
+
+5. **Analyze both sides with the SAME binary — outputs INSIDE the workspace.**
+   Run `vibe-check analyze --output` on each side, writing each JSON graph to
+   a file inside `WORKSPACE`. Every invocation names its directory explicitly
+   (a worktree, or `.` for the checkout on a local review only) — never rely
+   on the current-directory default, which inside the PR checkout would
+   measure the PR side twice. Each invocation uses a bounded `--timeout` and
+   the `--output` flag (the allowlist forbids shell redirection). Use
+   `vibe-check` — NOT `gaze` or `goda` — and use the same binary for both so
+   the delta reflects source changes, not tool-version changes.
+
+   **PR review:**
 
    ```bash
+   vibe-check analyze --output "$WORKSPACE/base.json" --timeout 5m "$WORKSPACE/base-worktree"
+   BASE_EC=$?
+   vibe-check analyze --output "$WORKSPACE/pr.json" --timeout 5m "$WORKSPACE/pr-worktree"
+   PR_EC=$?
+   ```
+
+   **Local review:**
+
+   ```bash local-review
    vibe-check analyze --output "$WORKSPACE/base.json" --timeout 5m "$WORKSPACE/base-worktree"
    BASE_EC=$?
    vibe-check analyze --output "$WORKSPACE/pr.json" --timeout 5m .
@@ -215,14 +300,24 @@ this order before it is ever interpolated into a command:
 
    If EITHER side exits with a code other than 0 or 1, the run stops here —
    `vibe-check diff` is never invoked over missing or stale files. This is a
-   pure exit-code predicate; do NOT invent file-content inspection.
+   pure exit-code predicate; do NOT invent file-content inspection. On a PR
+   review, a PR-side failure means the PR was not measured.
 
 7. **Diff the two graphs with identity expectations.** Only when both analyzes
    exited 0 or 1, run `vibe-check diff` on the two workspace files, passing
-   the resolved SHAs you captured in step 1 so the tool itself refuses graphs
-   that were not produced from those commits:
+   the commits each side was measured at so the tool itself refuses graphs
+   that were not produced from those commits.
+
+   **PR review** — the PR expectation is the given `head_sha`, never a SHA
+   resolved from the checkout:
 
    ```bash
+   vibe-check diff --expect-base-sha "$BASE_SHA" --expect-pr-sha "<head_sha>" "$WORKSPACE/base.json" "$WORKSPACE/pr.json"
+   ```
+
+   **Local review:**
+
+   ```bash local-review
    vibe-check diff --expect-base-sha "$BASE_SHA" --expect-pr-sha "$PR_SHA" "$WORKSPACE/base.json" "$WORKSPACE/pr.json"
    ```
 
@@ -244,23 +339,34 @@ this order before it is ever interpolated into a command:
    (exit 2, no payload — for example corrupt output at the workspace path
    despite an exit of 0 or 1) is reported as degraded.
 
-8. **Remove the worktree then the workspace — ALWAYS.** Regardless of
-   whether the run succeeded, degraded, or failed, remove the worktree first
-   and then the workspace. The worktree removal MUST target the path inside
+8. **Remove the worktrees then the workspace — ALWAYS.** Regardless of
+   whether the run succeeded, degraded, or failed, remove the worktrees first
+   and then the workspace. Each worktree removal MUST target a path inside
    `WORKSPACE`; the workspace removal uses the ten-`?` allowlist entry which
-   matches exactly the ten-character suffix `mktemp` produced:
+   matches exactly the ten-character suffix `mktemp` produced.
+
+   **PR review:**
 
    ```bash
+   git worktree remove --force "$WORKSPACE/pr-worktree"
    git worktree remove --force "$WORKSPACE/base-worktree"
    rm -rf "$WORKSPACE"
    git worktree prune
    ```
 
-   - `git worktree remove --force "$WORKSPACE/base-worktree"` — always
-     first, including when analysis failed, so no residual worktree remains.
+   **Local review:**
+
+   ```bash local-review
+   git worktree remove --force "$WORKSPACE/base-worktree"
+   rm -rf "$WORKSPACE"
+   git worktree prune
+   ```
+
+   - `git worktree remove --force` on each worktree — always first,
+     including when analysis failed, so no residual worktree remains.
    - `rm -rf "$WORKSPACE"` — matches `rm -rf /tmp/vibe-entropy.??????????`
      (exactly ten `?`, one per template `X`). Removing the workspace cleans
-     up both the worktree directory and both output files in one operation.
+     up the worktree directories and both output files in one operation.
    - `git worktree prune` — final sweep for stale entries.
    - If workspace creation itself failed (step 3 degraded without a
      workspace), this step is a no-op — there is nothing to remove and no
@@ -366,6 +472,9 @@ cannot obtain a reliable measurement, including when:
   cannot serve as a baseline);
 - the PR ref fails to analyze (for example the PR does not build) — clearly
   distinguish "PR does not build" from a clean measurement;
+- a `head_sha` was given but that commit could not be validated, found,
+  fetched, put in a worktree, or analyzed — report that the PR head was not
+  measured, and never substitute `HEAD` or `.` for it;
 - `git worktree` creation fails;
 - either analysis returns a partial build (`Status: "partial"`, or load-error
   warnings, with zeroed type metrics) — treat this as a degraded measurement,
@@ -417,8 +526,9 @@ unreliable/partial-measurement flag, or refuses an input entirely
 run as degraded — COMMENT with the failure attributed — and MUST NOT
 reclassify a degraded verdict as clean or APPROVE. The agent MUST NOT return
 a false APPROVE and MUST NOT crash the review. In every degraded case the
-agent MUST still remove the temporary workspace and worktree — worktree
-first (`git worktree remove --force "$WORKSPACE/base-worktree"`), then
+agent MUST still remove the temporary workspace and worktrees — worktrees
+first (`git worktree remove --force "$WORKSPACE/pr-worktree"` on a PR review,
+then `git worktree remove --force "$WORKSPACE/base-worktree"`), then
 workspace (`rm -rf "$WORKSPACE"`), in that order — so no residual state
 remains.
 
@@ -448,7 +558,10 @@ trusts** (same-repo PRs or already-built branches) and **MUST NOT be wired into
 CI that analyzes untrusted Go fork pull requests**. For Python and TypeScript,
 running on fork pull requests is acceptable only in an unprivileged context: a
 read-only token (`contents: read`), no repository secrets, and checkout without
-persisted credentials, as vibe-check's reusable structural gate does. Privileged CI SHOULD additionally export
+persisted credentials, as vibe-check's reusable structural gate does. If the
+review context marks the PR head as untrusted (for example a pre-flight result
+of `UNTRUSTED_HEAD`), do not create its worktree or analyze it: report that the
+PR head was not measured and return COMMENT. Privileged CI SHOULD additionally export
 `GOTOOLCHAIN=local` ambiently as defense-in-depth. Do not remove or widen the
 `bash` allowlist in this agent's frontmatter to work around these constraints —
 the allowlist, the ref-sanitization regex, and `git rev-parse --verify

@@ -39,6 +39,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The `divisor-entropy` reviewer that `vibe-check init` deploys now measures
+  the pull request's head commit instead of whatever its checkout is on
+  (#236). When the review context gives a `head_sha` and `base_sha`, the agent
+  analyzes the PR side from its own worktree at `head_sha` inside the per-run
+  workspace (fetching the commit if it is missing), takes the base side from
+  the merge-base of `base_sha` and `head_sha`, and passes `head_sha` to
+  `--expect-pr-sha`. `HEAD` and `.` remain only for a local review with no
+  `head_sha`, where uncommitted changes count. A PR head that cannot be
+  measured is reported as not measured and never approved. Before, a review
+  run from a checkout on another branch compared the base with that branch and
+  could approve a regressing PR. Re-run `vibe-check init --force` to pick up
+  the new agent file. Documentation impact: #241
+
 - `go install` of a vibe-check release tag can no longer build a binary too
   old to analyze Go 1.27 modules (#193). The module's `go` directive is
   raised from `1.26.0` to `1.27.0` (the `toolchain go1.27.5` line stays), so
