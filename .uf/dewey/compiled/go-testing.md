@@ -1,7 +1,7 @@
 ---
 topic: go-testing
 tier: draft
-compiled_at: 2026-12-15T12:29:03Z
+compiled_at: 2026-12-28T00:27:19Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -11,6 +11,13 @@ sources:
   - go-testing-20261101T155334-jay-flowers
   - go-testing-20261101T161330-jay-flowers
   - go-testing-20261101T161335-jay-flowers
+  - ci-merge-tree-20261101T161332-jay-flowers
+  - ci-supply-chain-20261101T002536-jay-flowers
+  - dependency-management-20261101T015600-jay-flowers
+  - error-path-testing-20261030T173326-jay-flowers
+  - review-process-20261031T193047-jay-flowers
+  - version-pinning-20261101T002550-jay-flowers
+  - version-pinning-20261101T015552-jay-flowers
 ---
 
 # go-testing
@@ -37,4 +44,26 @@ When PR CI builds the feature branch merged into the current tip of main, branch
 
 The replacement, `TestDeployCategory_GlobEnumerationError`, targets `deployCategory(assets, cat, root, writeFile, force)`, which owns the `fs.Glob` call and had the same signature in both trees. [go-testing-20261101T161330-jay-flowers, go-testing-20261101T161335-jay-flowers] For this injected-error case, a nil `writeFile` and a temp-directory root that has not been resolved with `EvalSymlinks` are safe because the glob is the first operation and its error returns before any write. [go-testing-20261101T161330-jay-flowers] Prefer the innermost function that owns the behavior over an outer wrapper whose signature is still evolving, and explain that choice in a test comment. [go-testing-20261101T161335-jay-flowers]
 
+Retarget the test without weakening its assertion: the replacement still used `errors.Is` to check that the sentinel survived in the error chain. [ci-merge-tree-20261101T161332-jay-flowers]
+
 Before pushing fixes, simulate the merge of `origin/main` and `HEAD` with `git merge-tree` and verify the resulting tree in a temporary worktree with build, vet, and race-enabled tests. [go-testing-20261101T161330-jay-flowers, go-testing-20261101T161335-jay-flowers] Run the coverage ratchet against that same merge tree when it is part of CI. [go-testing-20261101T161335-jay-flowers]
+
+## Exercise both failure points of an atomic write
+
+Create a directory at the staged `.tmp` path to make `os.WriteFile` fail with `EISDIR`, and in a separate test create a directory at the final target path to make `os.Rename` fail. [error-path-testing-20261030T173326-jay-flowers] Assert that neither failure leaves a staged file behind and that both map to the tool-failure exit code 2. [error-path-testing-20261030T173326-jay-flowers] The coverage ratchet exercises these paths in `TestWriteBaseline_RenameFailureCleansStagedFile` in `internal/coverratchet/baseline_test.go` and `TestRunRatchet_UpdateBaselineWriteFailure` in `cmd/coverage-ratchet/ratchet_test.go`. [error-path-testing-20261030T173326-jay-flowers]
+
+## Reconcile generated CI pins with the distribution path
+
+A binary built with `go install module@version` can report its module version through `debug.ReadBuildInfo`, but the module-cache build has no `vcs.revision` and does not receive the release linker flags, so it cannot derive its own release commit offline. [ci-supply-chain-20261101T002536-jay-flowers, version-pinning-20261101T002550-jay-flowers] A GoReleaser-built binary can emit SHA-pinned `uses:` references offline when `-X main.commit={{.Commit}}` embeds the full 40-character release commit. [version-pinning-20261101T002550-jay-flowers] Check the linker flags in `.goreleaser.yaml` and the variables in `cmd/*/main.go` before ruling out offline SHA pinning. [version-pinning-20261101T002550-jay-flowers]
+
+Without an embedded commit, resolve the release tag over the network and fail closed if resolution is unavailable. [ci-supply-chain-20261101T002536-jay-flowers] A `git ls-remote` query for `refs/tags/<tag>^{}` resolves an annotated tag but returns no match for a lightweight tag, which can make an existing tag look missing. [version-pinning-20261101T015552-jay-flowers] If the peeled query succeeds but returns no match, fall back to `refs/tags/<tag>`, which points directly to the commit for a lightweight tag, or document that releases must use annotated tags. [version-pinning-20261101T015552-jay-flowers] Capture Git’s stderr rather than relying on `.Output()` alone, so failures such as DNS errors or a missing repository don’t all surface as `exit status 128`. [version-pinning-20261101T015552-jay-flowers] Bound the subprocess with `context.WithTimeout`; a signal-only context does not impose a deadline on a stalled connection. [version-pinning-20261101T015552-jay-flowers]
+
+Reconcile the generator’s pinning policy explicitly with both the convention pack and the consumer README. [ci-supply-chain-20261101T002536-jay-flowers] In vibe-check’s init-scaffolds-structural-gate-caller design, D3 used the README’s tag guidance for the `version:` input to justify tag-pinning the `uses:` ref, even though the README recommends a SHA for `uses:` and the generated callers were in tension with CI-001 and Constitution Principle V. [ci-supply-chain-20261101T002536-jay-flowers]
+
+## Account for transitive test dependencies in `go.sum` verification
+
+Promoting a module already in the graph from a `/go.mod`-only checksum entry to a direct requirement can add `h1:` zip checksums for its test-only transitive dependencies, even if the main module never compiles them. [dependency-management-20261101T015600-jay-flowers] Promoting `go.yaml.in/yaml/v3` at `v3.0.4` added zip checksums for both that module and `gopkg.in/check.v1`, although design D13 predicted only the YAML module’s checksum. [dependency-management-20261101T015600-jay-flowers] List those transitive test-dependency checksums explicitly in dependency notes and expected `go.sum` deltas so the next audit can account for them. [dependency-management-20261101T015600-jay-flowers]
+
+## Reconcile scaffolding comments before review
+
+In a multi-task PR, comments about what a later task must wire up go stale as soon as that wiring lands in the same diff. [review-process-20261031T193047-jay-flowers] In vibe-check’s ripwire adapter, `guard.go` still said nothing called the guard after `assembly.go` wired it in, `adapter_test.go` still described `Analyze` as a stub, and `parse_cc.go` referred to nonexistent task consumers. [review-process-20261031T193047-jay-flowers] Before requesting review, search for “yet,” “not implemented,” “must call,” and task-number references, then check each comment against the final wiring or keep wiring-state comments in the file that does the wiring. [review-process-20261031T193047-jay-flowers]
