@@ -1,7 +1,7 @@
 ---
 topic: test-quality
 tier: draft
-compiled_at: 2026-12-15T12:33:58Z
+compiled_at: 2026-12-28T00:32:15Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -15,6 +15,8 @@ sources:
   - test-quality-20261031T213414-jay-flowers
   - test-quality-20261031T234625-jay-flowers
   - test-quality-20261101T015604-jay-flowers
+  - test-quality-20261101T172958-jay-flowers
+  - test-quality-20261101T173000-jay-flowers
 ---
 
 # test-quality
@@ -35,6 +37,8 @@ In vibe-check PR #75, convention C5 in `golden-notes.md` cited task 4.5 for sepa
 
 Use exact equality for static disclosure messages and targeted substrings for interpolated messages rather than full-text goldens that tie fixture re-recording to wording changes. [test-quality-20261031T213414-jay-flowers] Bind a value to what it describes—for example, assert `1.9% of edges lost` rather than `1.9%` alone, so swapping values between clauses cannot pass. [test-quality-20261031T213409-jay-flowers]
 
+For each warning code, enumerate the emitted message’s load-bearing clauses, including numbers and identifying details, and look for an assertion that protects each one. [test-quality-20261101T172958-jay-flowers] In vibe-check PR #75 at head `6a5e15e`, the cycle-approximation warning test pinned the verdict “does not corroborate” but not “20 SCCs × 12 members,” the caps that explain the approximation as required by the spec scenario. [test-quality-20261101T172958-jay-flowers] The message interpolated `ripwireCycleMaxSCCs` and `ripwireCycleMaxMembers` via `fmt.Sprintf`, but neither value was pinned, unlike the analogous error-budget values (1.9%, 2.2%, and 0.16%) in `budget_test.go`. [test-quality-20261101T172958-jay-flowers] For interpolated constants, assert the rendered substring or pin the constant values directly, as in `TestDenylistNamesMatchRipwire`. [test-quality-20261101T172958-jay-flowers]
+
 ## Verify fixture conventions against real consumers
 
 Before pinning a field to a default, inspect its consumers rather than relying on its GoDoc or fixture ledger, and disclose the convention on a user-facing surface. [test-quality-20261031T204457-jay-flowers] In PR #75, convention C3 pinned `totalLines=0` and rejected summing `cc.json` line counts on the premise that `TotalLines` existed only to calculate duplication percentage. [test-quality-20261031T204457-jay-flowers] But `metrics/report/render.go` also sums `TotalLines` for the report header and uses it to sort modules, so ripwire-analyzed projects rendered as “0 lines,” with no explanation in the public sourcing matrix or warning stream. [test-quality-20261031T204457-jay-flowers]
@@ -46,5 +50,7 @@ For a module-field change, review the module goldens, integration `wantCodes` li
 Before consolidating helpers, inventory what their tests actually pin: short-input pass-through and sentinel classification say nothing about bounds or formatting. [test-quality-20261031T210659-jay-flowers] In PR #75, `previewVersionOutput` capped output at 120 and trimmed whitespace, while `previewBytes` capped it at 512 without trimming; the suite would have passed if the merge chose either cap or dropped trimming or the `<empty>` fallback. [test-quality-20261031T210659-jay-flowers] Land the extraction with table-driven cases for the bound, truncation marker, empty fallback, quoting, trim policy, and multibyte boundaries, parameterized for callers with different contracts; test inner preview caps even when the outer subprocess capture limit already has oversize tests. [test-quality-20261031T210659-jay-flowers]
 
 For deterministic error ordering, create an input with several competing failures and assert which one is reported first, not merely that an error occurred. [test-quality-20261031T234625-jay-flowers] For the map-to-ordered-pairs change in `requireInts`, omit all required attributes and check that the error names the first-declared attribute; an `err != nil` check would also pass with the old unordered implementation. [test-quality-20261031T234625-jay-flowers]
+
+For first-match-wins selection, test each adjacent pair in the precedence chain, or verify the complete order with a multi-marker tree; one representative pair can miss a reorder. [test-quality-20261101T173000-jay-flowers] Vibe-check’s `detectLanguage` in `cmd/vibe-check/detect.go` uses an ordered slice to give `go.mod` precedence over Python markers and Python markers precedence over `tsconfig.json`. [test-quality-20261101T173000-jay-flowers] Because `TestDetectLanguage_MarkerPriority` checks only that Go beats TypeScript, moving `tsconfig.json` ahead of the Python markers would pass the suite while routing mixed Python/TypeScript monorepos to the TypeScript adapter. [test-quality-20261101T173000-jay-flowers]
 
 For write ordering, induce the conflict the order is designed to contain and assert that the later target is untouched. [test-quality-20261101T015604-jay-flowers] For example, put a regular file where the first write expects a directory; a test that fails at the initial validation gate does not exercise that conflict branch. [test-quality-20261101T015604-jay-flowers]
