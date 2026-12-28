@@ -1,7 +1,7 @@
 ---
 topic: github-actions
 tier: draft
-compiled_at: 2026-12-15T12:28:04Z
+compiled_at: 2026-12-28T00:26:11Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -9,6 +9,7 @@ sources:
   - github-actions-20261027T175246-jay-flowers
   - github-actions-20261101T002538-jay-flowers
   - github-actions-20261101T015602-jay-flowers
+  - ci-20261217T153243-jay-flowers
 ---
 
 # github-actions
@@ -36,3 +37,9 @@ For templates intended for arbitrary repositories, omit the branch filter when p
 ## Check local metadata before requiring network access
 
 Use `git symbolic-ref refs/remotes/origin/HEAD` as a best-effort offline probe for the default branch, without network access or `gh`. [github-actions-20261101T015602-jay-flowers] An ordinary clone sets this ref, but it may be absent when remotes were configured manually or the target is not a Git repository; document the fallback instead of treating a missing ref as confirmation that the branch is `main`. [github-actions-20261101T015602-jay-flowers] Before rejecting init-time detection as incompatible with offline use, consider local Git metadata, filesystem state, and environment variables separately from network-backed lookups. [github-actions-20261101T015602-jay-flowers] The `vibe-check` design D9 for `opsx/init-scaffolds-structural-gate-caller` (2026-10-31) illustrates the mistake: its rationale treated detection as network-bound even though a learning committed on the same branch recommended the offline Git probe. [github-actions-20261101T015602-jay-flowers]
+
+## Guard against reintroducing scrubbed names
+
+When scrubbing a name from a repository, add a guard workflow that uses `git-grep` to search tracked files case-insensitively for spellings with a hyphen, underscore, space, or no separator. [ci-20261217T153243-jay-flowers] Pass the PR title and body through environment variables and feed their values to grep as input, never as the regex, to avoid untrusted-pattern injection. [ci-20261217T153243-jay-flowers] Split the pattern literal in the guard file itself, for example `'gh[-_ ]?h''ud'`, so the guard does not match its own source. [ci-20261217T153243-jay-flowers]
+
+In the workflow header, state whether the guard is standalone and advisory or aggregated into the required check, following the repository’s convention for documenting advisory structural gates. [ci-20261217T153243-jay-flowers] Use the same concurrency group as sibling workflows. [ci-20261217T153243-jay-flowers]
