@@ -1,7 +1,7 @@
 ---
 topic: review-dispatch
 tier: draft
-compiled_at: 2026-12-15T12:31:31Z
+compiled_at: 2026-12-28T00:29:59Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -10,6 +10,8 @@ sources:
   - review-dispatch-20261031T020521-jay-flowers
   - review-dispatch-20261031T200951-jay-flowers
   - review-dispatch-20261031T200952-jay-flowers
+  - feedback-remediation-20261031T222148-jay-flowers
+  - ref-validation-20261031T223751-jay-flowers
 ---
 
 # review-dispatch
@@ -44,6 +46,17 @@ In address-feedback dispatches, do not assume the session checkout is the PR hea
 Before measuring entropy, resolve `HEAD`, the PR branch tip, and the frozen head SHA with `git rev-parse --verify --end-of-options "<ref>^{commit}"`, then confirm that the merge base of the frozen head and `main` equals the caller-provided `base_sha`. [review-dispatch-20261031T200951-jay-flowers]
 If `HEAD` differs from the frozen head, create detached worktrees for both the base and the frozen head outside the repository tree, analyze both with the same `vibe-check` binary via `--output`, diff the resulting graphs, and remove both worktrees unconditionally. [review-dispatch-20261031T200951-jay-flowers]
 
+With restricted Bash allowlists, do not infer ancestry from a silent tool result: `git merge-base --is-ancestor A B` prints nothing whether A is an ancestor of B (exit 0) or not (exit 1), and the opencode Bash tool renders both as “(no output)” success. [ref-validation-20261031T223751-jay-flowers]
+Misreading that output led to a false conclusion that the PR had already merged into main. [ref-validation-20261031T223751-jay-flowers]
+Use stdout to verify ref topology: compare the SHA printed by `git merge-base A B` with A to check ancestry, and use `git rev-parse --verify` to resolve refs. [ref-validation-20261031T223751-jay-flowers]
+If you must use `--is-ancestor`, include `echo $?` in the same command so the exit code appears in the captured output. [ref-validation-20261031T223751-jay-flowers]
+
 For dead-code or zero-caller claims in manifest mode, where the diff is not inlined, search the saved patch directly: point the grep tool at the patch’s directory, set `include=<patch-filename>`, and use the identifier as the pattern. [review-dispatch-20261031T200952-jay-flowers]
 Searching repository files can give a false “no matches” result when the review session is on a different branch from the PR head. [review-dispatch-20261031T200952-jay-flowers]
 On PR #75, searching the checkout for `countSourceFiles` found nothing, but searching the saved patch found all seven occurrences—the definition, GoDoc references, and test calls—confirming that the function had no production callers. [review-dispatch-20261031T200952-jay-flowers]
+
+## Scoping feedback fixes
+
+A feedback-fix commit may touch an unchanged file only if the review feedback explicitly names the file, its text was true before the PR and became false because of the PR, and other project documentation already describes the new behavior, making the unchanged text internally contradictory. [feedback-remediation-20261031T222148-jay-flowers]
+If any of these conditions is missing, keep the fix within the files already in the PR diff. [feedback-remediation-20261031T222148-jay-flowers]
+On vibe-check PR #75, Item 13 named the unchanged `root.go:14-17` because the PR’s multi-language routing made `rootCmd`’s “for Go codebases” description inaccurate; updating it addressed a downstream effect of the PR, not pre-existing staleness or scope creep. [feedback-remediation-20261031T222148-jay-flowers]
