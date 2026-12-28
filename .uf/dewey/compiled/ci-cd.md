@@ -1,7 +1,7 @@
 ---
 topic: ci-cd
 tier: draft
-compiled_at: 2026-12-15T12:23:38Z
+compiled_at: 2026-12-28T00:23:02Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -19,6 +19,8 @@ sources:
   - ci-cd-20261028T121441-jay-flowers
   - ci-cd-20261028T141718-jay-flowers
   - ci-cd-20261028T141720-jay-flowers
+  - ci-cd-20261202T020813-jay-flowers
+  - ci-cd-20261216T184226-jay-flowers
 ---
 
 # ci-cd
@@ -34,6 +36,25 @@ When a stored learning contradicts the governing convention, verify it against t
 Commit-time validation and ordinary PR CI do not resolve external `uses:` references or validate their `with:` inputs for a dispatch-only release workflow. [ci-cd-20261027T162132-jay-flowers, ci-cd-20261027T170319-jay-flowers]
 Before relying on a fix for a real release, dispatch the workflow with a deliberately invalid tag such as `verify-dispatch`: the expected result is that workflow resolution succeeds and preflight rejects the tag on semver validation before any tag is created or release artifact is built. [ci-cd-20261027T170319-jay-flowers]
 Run `gh workflow run <workflow> --ref <branch>` against the fix branch if the workflow is already registered on the default branch; otherwise, verify immediately after merge. [ci-cd-20261027T170319-jay-flowers]
+
+Dependabot rewrites the pinned SHA but does not adapt `with:` inputs, so even a minor-version interface change can go unnoticed until the next dispatch. [ci-cd-20261202T020813-jay-flowers]
+Confirm that the first release after a pin bump succeeds. [ci-cd-20261202T020813-jay-flowers]
+The residual risk is low because the workflow fails closed: dispatch preflight runs before tag creation, so an incompatible pin does not result in a broken artifact being published. [ci-cd-20261202T020813-jay-flowers]
+
+## Audit the move to a central dependency merge gate
+
+When replacing an in-repo Dependabot automerge workflow with a central merge gate such as bump-bot in `unbound-force/dependency-ops`, review merge observability, pin-adoption latency, and activation sequencing. [ci-cd-20261216T184226-jay-flowers]
+
+**Merge observability:** Merges made with `GITHUB_TOKEN` suppress push events, so automated dependency merges did not trigger `ci.yml` on main. [ci-cd-20261216T184226-jay-flowers]
+Main could therefore accumulate unverified dependency merges between CI-passing commits, weakening the assumption in `release.yml` preflight that CI checks passed on HEAD. [ci-cd-20261216T184226-jay-flowers]
+Merging with an App token triggers push CI on main and closes that gap. [ci-cd-20261216T184226-jay-flowers]
+
+**Pin-adoption latency:** Own-org reusable-workflow pin bumps, such as `jflowers/ship` pins in `ci.yml` and `release.yml`, move from merging immediately after required checks to requiring gate reviewer approval and a cooldown. [ci-cd-20261216T184226-jay-flowers]
+The 14-day cooldown for GitHub Actions updates can leave callers up to two weeks behind upstream releases. [ci-cd-20261216T184226-jay-flowers]
+The tradeoff is latency, not release safety: an incompatible pin still fails closed at dispatch. [ci-cd-20261216T184226-jay-flowers]
+
+**Activation sequencing:** Because the cutover spans repositories, record the plan to merge the gate-registration PR on the same day as the retirement in a `dependabot.yml` comment or the gate repository’s runbook, not just in PR bodies. [ci-cd-20261216T184226-jay-flowers]
+Document the fallback in the same place: manually merge Dependabot PRs if the gate is late or unavailable. [ci-cd-20261216T184226-jay-flowers]
 
 ## Dogfood locally and fail closed on missing PR context
 
