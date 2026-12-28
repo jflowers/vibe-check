@@ -1,7 +1,7 @@
 ---
 topic: structural-entropy
 tier: draft
-compiled_at: 2026-12-15T12:32:10Z
+compiled_at: 2026-12-28T00:30:41Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -20,6 +20,8 @@ sources:
   - structural-entropy-20261101T001909-jay-flowers
   - structural-entropy-20261101T015556-jay-flowers
   - structural-entropy-20261101T143242-jay-flowers
+  - entropy-divisor-20261101T002549-jay-flowers
+  - structural-entropy-20261101T172949-jay-flowers
 ---
 
 # structural-entropy
@@ -46,6 +48,8 @@ A single new external import can be enough to move a verdict from `APPROVE` to `
 - **Dispatched PR review:** Use the dispatch context’s `base_sha` and `head_sha`, not `git merge-base HEAD origin/main`, because the dispatch checkout can already be on main [structural-entropy-20261031T193053-jay-flowers]. Validate the supplied base ref with a regex and `git check-ref-format`, verify it with `rev-parse --verify --end-of-options`, ensure both SHAs resolve locally, and confirm that the PR head’s merge base with main equals the supplied base SHA [structural-entropy-20261031T193053-jay-flowers]. Materialize both refs as detached worktrees outside the repository and analyze them with the same binary; on PR #75 this reproduced CI’s passing structural gate with a `COMMENT` verdict, stable entropy, and `unreliable` false [structural-entropy-20261031T193053-jay-flowers].
 - **Fix rounds:** Keep the PR merge base as the baseline for the cumulative verdict, and use the fix diff to scope new findings [structural-entropy-20261031T234620-jay-flowers]. A structurally neutral fix can inherit `COMMENT` from the original PR; explain the inherited drift in prose rather than filing a new structured finding against lines outside the fix [structural-entropy-20261031T234620-jay-flowers].
 
+When `input_context` reports `head_sha == base_sha` and `uncommitted: true`, never use a worktree of `head_sha` as the change side: it would compare two identical committed graphs, miss all uncommitted changes, and return a false `APPROVE` for a code-carrying diff [entropy-divisor-20261101T002549-jay-flowers]. Validate the base ref in order: match `^[A-Za-z0-9._/-]+$`, run `git check-ref-format`, then resolve the commit with `git rev-parse --verify --end-of-options "<ref>^{commit}"` [entropy-divisor-20261101T002549-jay-flowers]. Use `git worktree add --detach` to check out the resolved base SHA in the pre-approved temporary directory outside the repository [entropy-divisor-20261101T002549-jay-flowers]. Run `vibe-check analyze --timeout 5m --output <file>` with target `.` in both the base worktree and the repository working tree, compare the snapshots with `vibe-check diff` (optionally with `--json`), then clean up the base worktree with `git worktree remove --force` [entropy-divisor-20261101T002549-jay-flowers]. On `opsx/init-scaffolds-structural-gate-caller` at base `9ccb82d`, nested modules in gitignored `.uf/sibling-clones` did not pollute the working-tree module graph: it matched the clean base with 7 packages, all deltas zero, verdict `APPROVE`, and `unreliable=false` [entropy-divisor-20261101T002549-jay-flowers].
+
 If only `totalLines` moves in untouched packages, check `git merge-base` before calling it a regression [structural-entropy-20261030T173317-jay-flowers]. In the coverage-ratchet review, comparing a lagging working tree with newer upstream made `internal/scaffold` appear to shrink from 740 to 206 lines and `cmd/vibe-check` from 1345 to 1325, even though all gated metrics, cycles, and duplication blocks were unchanged; the missing lines were upstream changes in disjoint files that merge would restore [structural-entropy-20261030T173317-jay-flowers].
 
 ## Produce an auditable report
@@ -54,17 +58,23 @@ Save both snapshots with `vibe-check analyze --output`; neither the default diff
 
 On PR #75, follow-up edits to docs, tests, and test data, plus same-package refactors that added no cross-package imports or exported or method-bearing types, reproduced the prior cumulative deltas and verdict [structural-entropy-20261031T234620-jay-flowers, structural-entropy-20261101T001909-jay-flowers, structural-entropy-20261101T143242-jay-flowers]. Moving unexported, method-less production helpers into a same-package `_test.go` file was also structurally invisible [structural-entropy-20261101T001909-jay-flowers]. Even when gate deltas carry forward, review the absolute values and zone labels: a sub-threshold shift can still cross a qualitative boundary [structural-entropy-20261101T001909-jay-flowers].
 
+Compare the zone and absolute Distance fields in both analysis snapshots side by side; the diff output alone cannot show whether a sub-threshold Distance increase crossed a standing zone boundary [structural-entropy-20261101T172949-jay-flowers].
+
 ## Review what delta gates miss
 
 ### Slow drift in shared packages
 
 Wiring the Ripwire adapter into the CLI on PR #75 changed two existing packages: the CLI gained one outgoing edge but stayed at Instability 1.0, while the shared model gained one incoming edge, lowering Instability by 0.0395 but increasing Distance by 0.0395, from 0.1772 to 0.2167 [structural-entropy-20261031T200949-jay-flowers]. The model’s zone label changed from main-sequence to normal: added dependents made the concrete model more stable but moved it farther from the main sequence [structural-entropy-20261031T200949-jay-flowers, structural-entropy-20261101T001909-jay-flowers]. For repeated adapter introductions, track the shared model’s cumulative Distance and zone label rather than relying on each PR’s verdict to catch gradual drift toward the zone of pain [structural-entropy-20261031T200949-jay-flowers].
 
+The PR #75 snapshots (`f2a46dce` → `6a5e15e`) show Ca rising from 4 to 5 via `internal/ripwireadapter` and absolute Distance crossing 0.20, even though the Distance increase was well below the 0.20 delta threshold for `REQUEST CHANGES` and the verdict remained `COMMENT` [structural-entropy-20261101T172949-jay-flowers]. Per-PR gates also miss compounding across PRs: each new dependent of a concrete core package can add about 0.03 to its Distance [structural-entropy-20261101T172949-jay-flowers].
+
 ### New packages are measured, not ceiling-gated
 
 The current CI policy is delta-only: `structural-gate.yml` and `reusable_structural_gate.yml` take whole-module snapshots without `--max-*` thresholds, and enforcement belongs to `diff --gate` [structural-entropy-20261031T223734-jay-flowers, structural-entropy-20261031T223746-jay-flowers]. Dewey drift tracking also covers new packages, and coverage-ratchet floors are a separate CI check; neither makes an absolute entropy ceiling apply to new packages or to existing ones [structural-entropy-20261031T223734-jay-flowers, structural-entropy-20261031T223746-jay-flowers]. When feedback calls a new package “unmeasured,” check the workflow files and the provenance of the cited figures, then verify disputed metrics with a fresh analysis in a pinned worktree [structural-entropy-20261031T223734-jay-flowers, structural-entropy-20261031T223746-jay-flowers].
 
 When a spec introduces a package, review its absolute metrics explicitly rather than relying on the delta gate; targeted checks can use `vibe-check analyze --max-lcom` or `--max-instability`, with AD-009’s LCOM4 ≤ 3 and AD-003’s Instability < 0.7 as criteria to evaluate [structural-entropy-20261030T200512-jay-flowers]. Treat automatic ceiling enforcement as a separate policy proposal, not a PR feedback fix: it would change the documented delta-only design and requires a decision on leaf exemptions [structural-entropy-20261031T223734-jay-flowers, structural-entropy-20261031T223746-jay-flowers]. A blanket Instability ceiling of 0.7 would already reject both `internal/goadapter` at 0.9333 and `internal/ripwireadapter` at 0.9412 [structural-entropy-20261031T223746-jay-flowers].
+
+Record a new package’s absolute metrics in the review of the PR that introduces it: the delta gate has no prior values for that package, and the recorded metrics give later reviews a baseline [structural-entropy-20261101T172949-jay-flowers].
 
 ### Within-package quality still needs code review
 
