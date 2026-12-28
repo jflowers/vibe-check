@@ -1,7 +1,7 @@
 ---
 topic: release-automation
 tier: draft
-compiled_at: 2026-12-15T12:30:57Z
+compiled_at: 2026-12-28T00:29:17Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -10,6 +10,8 @@ sources:
   - release-automation-20261027T194207-jay-flowers
   - release-automation-20261027T194211-jay-flowers
   - release-automation-20261028T015603-jay-flowers
+  - goreleaser-20261027T185601-jay-flowers
+  - release-pipeline-20261126T210154-jay-flowers
 ---
 
 # release-automation
@@ -31,3 +33,15 @@ Renaming or removing a listed job causes preflight to fail before tag creation, 
 ## Use the binary path from the release archive
 
 GoReleaser puts the binary named by `builds.binary` at the archive root, not under `bin/`, unless `wrap_in_directory` adds a wrapper directory [release-automation-20261028T015603-jay-flowers]. When switching install, usage, or smoke-test steps from a source build to a release artifact, derive the executable path from `.goreleaser.yaml` rather than copying the source-build path [release-automation-20261028T015603-jay-flowers]. For vibe-check, the extracted archive provides `./vibe-check`, whereas the source-build CI gate produces `bin/vibe-check`; using either path for the other layout fails with a file-not-found error [release-automation-20261028T015603-jay-flowers]. A spec review caught this mismatch before merge: `tasks.md` item 1.2 called for `bin/vibe-check --version`, but the shipped `reusable_structural_gate.yml` correctly invoked `./vibe-check` [release-automation-20261028T015603-jay-flowers].
+
+## Verify changelog groups with a snapshot release
+
+In GoReleaser v2, `changelog.use: github-native` silently ignores the entire `changelog.groups` block because GitHub generates the release notes [goreleaser-20261027T185601-jay-flowers]. In default git mode, commits that match no group regexp are silently omitted unless the configuration includes a catch-all group with no regexp, conventionally `- title: Others` with the highest `order` [goreleaser-20261027T185601-jay-flowers].
+
+Compare the group titles promised by the spec and checklist with the actual YAML, and check that the last group has no regexp [goreleaser-20261027T185601-jay-flowers]. In vibe-check, the spec, tasks, checklist, and changelog promised four groups, but `.goreleaser.yaml` defined only three; native GitHub notes masked the gap, and removing `use: github-native` as specified would have dropped most release-automation commits (`chore` and `ci`) from the v0.2.0 notes without a catch-all [goreleaser-20261027T185601-jay-flowers]. Validate group coverage with `goreleaser release --snapshot` or a real release dispatch; `goreleaser build --snapshot` does not run the changelog pipeline [goreleaser-20261027T185601-jay-flowers].
+
+## Review new inputs when bumping reusable workflow pins
+
+Before approving a SHA bump that introduces inputs such as `go_install` or `go_install_check`, verify that the claimed tag resolves to the pinned commit SHA; for an annotated tag, dereference it to the commit rather than using the tag object SHA [release-pipeline-20261126T210154-jay-flowers]. At that exact SHA, check each new input’s name, type, and default, and confirm that the check string uses the expansion context shown in the callee’s example, such as `$BIN` exported by the callee’s `bash -c` step [release-pipeline-20261126T210154-jay-flowers].
+
+For `go install module@tag` verification, confirm that the runner’s toolchain or `GOTOOLCHAIN=auto` can satisfy the module’s `go` directive in `go.mod`; otherwise the first release run fails because of an environment mismatch, not a packaging defect [release-pipeline-20261126T210154-jay-flowers]. If the verification job is non-blocking and runs after release, classify that first-run toolchain risk as low and advisory, not high [release-pipeline-20261126T210154-jay-flowers].
