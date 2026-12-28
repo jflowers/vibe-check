@@ -1,7 +1,7 @@
 ---
 topic: coverage-ratchet
 tier: draft
-compiled_at: 2026-12-15T12:24:34Z
+compiled_at: 2026-12-28T00:24:37Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -15,6 +15,7 @@ sources:
   - coverage-ratchet-20261030T204504-jay-flowers
   - coverage-ratchet-20261030T204508-jay-flowers
   - coverage-ratchet-20261031T193056-jay-flowers
+  - governance-20261101T172952-jay-flowers
 ---
 
 # coverage-ratchet
@@ -44,3 +45,5 @@ Measuring the merge result does not make its higher floor safe to commit on an u
 ## Explain tests added to satisfy the gate
 
 A feature change can put a package below its floor and force authors to cover existing behavior in that package even when no feature task calls for those tests [coverage-ratchet-20261031T193056-jay-flowers]. In vibe-check PR #75, `cmd/vibe-check` gained `TestDuplicationPercent` and LCOM and duplication flag-wiring tests alongside a floor raise from 92.7% to 93.1%, although no ripwire-adapter task covered those behavior assertions [coverage-ratchet-20261031T193056-jay-flowers]. Name the coverage driver in the PR body or a spec task note—for example, that the tests recover the package floor after a registry refactor—so reviewers can distinguish gate compliance from unrelated scope expansion [coverage-ratchet-20261031T193056-jay-flowers].
+
+In a governed PR with a tighten-only ratchet, use floor raises as a scope audit trail: diff `coverage-floors.json`, map each raised package to the spec’s tasks, and flag raises in packages the spec does not touch as unattributed scope [governance-20261101T172952-jay-flowers]. In vibe-check PR #75, the `internal/scaffold` floor rose from 87.8% to 91.6% because the ripwire-adapter PR bundled about 333 lines of scaffold tests with no corresponding task and no mention in the proposal’s Impact section [governance-20261101T172952-jay-flowers]. The committed baseline thus recorded work that the spec did not account for [governance-20261101T172952-jay-flowers].
